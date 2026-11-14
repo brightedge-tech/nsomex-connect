@@ -1,504 +1,923 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  ImageBackground,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { supabase } from '../lib/supabase';
-import { getTranslations } from '../lib/translations';
+import { getTranslations, type Language } from '../lib/translations';
 import { usePersistentLanguage } from '../lib/usePersistentLanguage';
 
-type ServiceCategory = { id: string; name: string };
+type Provider = {
+  provider_id: string;
+  professional_name: string;
+  description: string | null;
+  years_experience: number;
+  avatar_url: string | null;
+  availability_status: 'available' | 'unavailable' | 'busy';
+  profession_names: string[];
+  service_area_labels: string[];
+};
 
-function categoryIcon(name: string) {
-  const value = name.toLowerCase();
-  if (value.includes('beauty') || value.includes('barber') || value.includes('hair')) return '✂️';
-  if (value.includes('transport') || value.includes('taxi')) return '🚕';
-  if (value.includes('clean')) return '🧹';
-  if (value.includes('construction') || value.includes('carpenter')) return '🪚';
-  if (value.includes('electr')) return '💡';
-  if (value.includes('plumb')) return '🔧';
-  return '✦';
+type Profession = {
+  id: string;
+  name: string;
+  slug: string;
+  category_id: string;
+  category_slug?: string | null;
+};
+
+type ProfessionRow = Profession & { service_categories?: { slug: string } | null };
+
+type SectionKey = 'services' | 'businesses' | 'restaurants' | 'transport';
+
+const SECTION_ORDER: SectionKey[] = ['services', 'businesses', 'restaurants', 'transport'];
+
+const SECTION_IMAGES: Record<SectionKey, number> = {
+  services: require('../assets/images/welcome-services.png'),
+  businesses: require('../assets/images/welcome-businesses.png'),
+  restaurants: require('../assets/images/welcome-restaurants.png'),
+  transport: require('../assets/images/welcome-transport.png'),
+};
+
+const POPULAR_PROFESSION_SLUGS = [
+  'plumber',
+  'electrician',
+  'barber',
+  'mechanic',
+  'carpenter',
+  'cleaner',
+];
+const RESTAURANT_PROFESSION_SLUGS = ['caterer'];
+const RESTAURANT_CATEGORY_SLUGS = ['events'];
+const TRANSPORT_CATEGORY_SLUGS = ['transportation', 'delivery', 'automotive'];
+const TRANSPORT_PROFESSION_SLUGS = ['driver', 'taxi-driver', 'delivery-provider', 'mechanic'];
+
+type RPCParams = {
+  p_search: string | null;
+  p_profession_id: string | null;
+  p_country_id: string | null;
+  p_region_id: string | null;
+  p_city_id: string | null;
+  p_service_id: string | null;
+  p_available_only: boolean;
+  p_before_created_at: string | null;
+  p_before_id: string | null;
+  p_page_size: number;
+};
+
+function emptyParams(overrides: Partial<RPCParams> = {}): RPCParams {
+  return {
+    p_search: null,
+    p_profession_id: null,
+    p_country_id: null,
+    p_region_id: null,
+    p_city_id: null,
+    p_service_id: null,
+    p_available_only: false,
+    p_before_created_at: null,
+    p_before_id: null,
+    p_page_size: 20,
+    ...overrides,
+  };
 }
 
-export default function HomeScreen() {
-  const params = useLocalSearchParams<{ language?: string | string[] }>();
-  const [language] = usePersistentLanguage(params.language);
-  const copy = getTranslations(language).providerDiscovery;
-  const [search, setSearch] = useState('');
-  const [categories, setCategories] = useState<ServiceCategory[]>([]);
-  const [categoriesLoading, setCategoriesLoading] = useState(true);
-  const [categoriesError, setCategoriesError] = useState('');
+function firstName(value: string | null | undefined) {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return trimmed.split(/\s+/)[0] ?? null;
+}
 
-  const loadCategories = useCallback(async () => {
-    setCategoriesLoading(true);
-    setCategoriesError('');
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+
+function ProviderCard({
+  provider,
+  language,
+  onPress,
+}: {
+  provider: Provider;
+  language: Language;
+  onPress: () => void;
+}) {
+  const copy = getTranslations(language).dashboard;
+  const professions = provider.profession_names.slice(0, 2).join(', ');
+  const areas = provider.service_area_labels.slice(0, 2).join(' • ');
+  return (
+    <Pressable
+      style={styles.providerCard}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={provider.professional_name}
+    >
+      <View style={styles.providerHeader}>
+        {provider.avatar_url ? (
+          <Image source={{ uri: provider.avatar_url }} style={styles.avatar} />
+        ) : (
+          <View style={styles.avatarFallback}>
+            <Text style={styles.avatarInitial}>
+              {(provider.professional_name.trim()[0] ?? 'N').toUpperCase()}
+            </Text>
+          </View>
+        )}
+        <View style={styles.providerInfo}>
+          <Text style={styles.providerName} numberOfLines={1}>
+            {provider.professional_name}
+          </Text>
+          <View style={styles.badgeRow}>
+            <View style={styles.verifiedBadge}>
+              <Text style={styles.verifiedBadgeText}>{copy.verified}</Text>
+            </View>
+            <Text style={styles.availabilityText}>
+              {provider.availability_status === 'available'
+                ? copy.available
+                : provider.availability_status === 'busy'
+                  ? copy.busy
+                  : copy.unavailable}
+            </Text>
+          </View>
+          {professions ? (
+            <Text style={styles.providerMeta} numberOfLines={2}>
+              {professions}
+            </Text>
+          ) : null}
+          {areas ? (
+            <Text style={styles.providerAreas} numberOfLines={2}>
+              {areas}
+            </Text>
+          ) : null}
+          {provider.years_experience > 0 ? (
+            <Text style={styles.providerExperience}>
+              {copy.experience.replace('{years}', String(provider.years_experience))}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function EmptyState({ title, hint }: { title: string; hint?: string }) {
+  return (
+    <View style={styles.emptyCard}>
+      <Text style={styles.emptyTitle}>{title}</Text>
+      {hint ? <Text style={styles.emptyHint}>{hint}</Text> : null}
+    </View>
+  );
+}
+
+function SectionHeader({
+  title,
+  actionLabel,
+  onAction,
+}: {
+  title: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <View style={styles.sectionHeader}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {actionLabel && onAction ? (
+        <Pressable onPress={onAction} accessibilityRole="button">
+          <Text style={styles.sectionAction}>{actionLabel} ›</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function HorizontalProviders({
+  providers,
+  language,
+  onOpen,
+}: {
+  providers: Provider[];
+  language: Language;
+  onOpen: (provider: Provider) => void;
+}) {
+  if (!providers.length) return null;
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.horizontalContent}
+    >
+      {providers.map((provider) => (
+        <View key={provider.provider_id} style={styles.horizontalCard}>
+          <ProviderCard
+            provider={provider}
+            language={language}
+            onPress={() => onOpen(provider)}
+          />
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+export default function MarketplaceDashboardScreen() {
+  const params = useLocalSearchParams<{ language?: string | string[] }>();
+  const [language, setLanguage] = usePersistentLanguage(params.language);
+  const copy = getTranslations(language).dashboard;
+  const [welcomeName, setWelcomeName] = useState<string | null>(null);
+  const [professions, setProfessions] = useState<Profession[]>([]);
+  const [popularProfessions, setPopularProfessions] = useState<Profession[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [availableProviders, setAvailableProviders] = useState<Provider[]>([]);
+  const [restaurantProviders, setRestaurantProviders] = useState<Provider[]>([]);
+  const [transportProviders, setTransportProviders] = useState<Provider[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Provider[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
-      const { data, error } = await supabase
-        .from('service_categories')
-        .select('id, name')
-        .eq('is_active', true)
-        .order('name')
-        .limit(500);
-      if (error) throw error;
-      setCategories((data ?? []) as ServiceCategory[]);
-    } catch (error) {
-      console.error('Unable to load marketplace categories', error);
-      setCategoriesError(copy.loadError);
+      const { data: userResult, error: userError } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      const userId = userResult.user?.id ?? null;
+      const [profileResult, categoryResult, professionResult, providerResult, availableResult] =
+        await Promise.all([
+          userId
+            ? supabase
+                .from('profiles')
+                .select('display_name, first_name')
+                .eq('user_id', userId)
+                .maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
+          supabase
+            .from('service_categories')
+            .select('id, slug')
+            .eq('is_active', true)
+            .limit(500),
+          supabase
+            .from('professions')
+            .select('id, name, slug, category_id, service_categories(slug)')
+            .eq('is_active', true)
+            .order('name')
+            .limit(1000),
+          supabase.rpc('search_public_providers', emptyParams({ p_page_size: 20 })),
+          supabase.rpc(
+            'search_public_providers',
+            emptyParams({ p_available_only: true, p_page_size: 20 }),
+          ),
+        ]);
+      if (profileResult.error) throw profileResult.error;
+      if (categoryResult.error) throw categoryResult.error;
+      if (professionResult.error) throw professionResult.error;
+      if (providerResult.error) throw providerResult.error;
+      if (availableResult.error) throw availableResult.error;
+      const profile = profileResult.data as {
+        display_name?: string | null;
+        first_name?: string | null;
+      } | null;
+      setWelcomeName(
+        firstName(profile?.display_name) ??
+          firstName(profile?.first_name) ??
+          firstName(userResult.user?.phone) ??
+          firstName(userResult.user?.email),
+      );
+      const categoryIds = new Set(
+        ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
+      );
+      const activeProfessions = ((professionResult.data ?? []) as unknown as ProfessionRow[])
+        .filter((profession) => categoryIds.has(profession.category_id))
+        .map((profession) => ({
+          id: profession.id,
+          name: profession.name,
+          slug: profession.slug,
+          category_id: profession.category_id,
+          category_slug: profession.service_categories?.slug ?? null,
+        }));
+      setProfessions(activeProfessions);
+      setPopularProfessions(
+        activeProfessions
+          .filter((profession) => POPULAR_PROFESSION_SLUGS.includes(profession.slug))
+          .slice(0, 6),
+      );
+      const visibleProviders = ((providerResult.data ?? []) as Provider[]).filter(
+        (provider) => provider.profession_names.length > 0,
+      );
+      const visibleAvailable = ((availableResult.data ?? []) as Provider[]).filter(
+        (provider) => provider.profession_names.length > 0,
+      );
+      setProviders(visibleProviders);
+      setAvailableProviders(visibleAvailable);
+    } catch (reason) {
+      setError(errorMessage(reason, copy.loadError));
     } finally {
-      setCategoriesLoading(false);
+      setLoading(false);
     }
   }, [copy.loadError]);
 
+
   useEffect(() => {
     let active = true;
-    void Promise.resolve().then(() => {
-      if (active) void loadCategories();
-    });
+    void (async () => {
+      try {
+        const restaurantProfessionIds = professions
+          .filter(
+            (profession) =>
+              RESTAURANT_PROFESSION_SLUGS.includes(profession.slug) ||
+              (profession.category_slug
+                ? RESTAURANT_CATEGORY_SLUGS.includes(profession.category_slug)
+                : false),
+          )
+          .map((profession) => profession.id);
+        const transportProfessionIds = professions
+          .filter(
+            (profession) =>
+              TRANSPORT_PROFESSION_SLUGS.includes(profession.slug) ||
+              (profession.category_slug
+                ? TRANSPORT_CATEGORY_SLUGS.includes(profession.category_slug)
+                : false),
+          )
+          .map((profession) => profession.id);
+        const [restaurantResult, transportResult] = await Promise.all([
+          restaurantProfessionIds.length
+            ? Promise.all(
+                restaurantProfessionIds.map((professionId) =>
+                  supabase.rpc(
+                    'search_public_providers',
+                    emptyParams({ p_profession_id: professionId, p_page_size: 20 }),
+                  ),
+                ),
+              )
+            : Promise.resolve([]),
+          transportProfessionIds.length
+            ? Promise.all(
+                transportProfessionIds.map((professionId) =>
+                  supabase.rpc(
+                    'search_public_providers',
+                    emptyParams({ p_profession_id: professionId, p_page_size: 20 }),
+                  ),
+                ),
+              )
+            : Promise.resolve([]),
+        ]);
+        if (!active) return;
+        const mergeProviders = (results: typeof restaurantResult) => {
+          const seen = new Map<string, Provider>();
+          for (const result of results) {
+            if (result.error) throw result.error;
+            for (const provider of (result.data ?? []) as Provider[]) {
+              if (provider.profession_names.length > 0 && !seen.has(provider.provider_id)) {
+                seen.set(provider.provider_id, provider);
+              }
+            }
+          }
+          return [...seen.values()].slice(0, 10);
+        };
+        setRestaurantProviders(mergeProviders(restaurantResult));
+        setTransportProviders(mergeProviders(transportResult));
+      } catch (reason) {
+        if (active) setError(errorMessage(reason, copy.loadError));
+      }
+    })();
     return () => {
       active = false;
     };
-  }, [loadCategories]);
+  }, [copy.loadError, professions]);
 
-  const filteredCategories = useMemo(
-    () =>
-      categories.filter((category) => category.name.toLowerCase().includes(search.toLowerCase())),
-    [categories, search],
+  useFocusEffect(
+    useCallback(() => {
+      void loadDashboard();
+    }, [loadDashboard]),
   );
+
+  function handleSearchChange(value: string) {
+    setSearchQuery(value);
+    if (value.trim().length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const query = value.trim();
+    searchTimer.current = setTimeout(() => {
+      void (async () => {
+        try {
+          const { data, error: searchError } = await supabase.rpc(
+            'search_public_providers',
+            emptyParams({ p_search: query, p_page_size: 10 }),
+          );
+          if (searchError) throw searchError;
+          setSearchResults(
+            ((data ?? []) as Provider[]).filter(
+              (provider) => provider.profession_names.length > 0,
+            ),
+          );
+        } catch (reason) {
+          setError(errorMessage(reason, copy.loadError));
+          setSearchResults([]);
+        } finally {
+          setSearching(false);
+        }
+      })();
+    }, 450);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    };
+  }, []);
+
+  function openProvider(providerId: string) {
+    router.push({ pathname: '/providers/[id]', params: { id: providerId, language } } as Href);
+  }
+
+  function openProviders(search?: string, professionId?: string) {
+    router.push({
+      pathname: '/providers',
+      params: {
+        language,
+        ...(search ? { search } : {}),
+        ...(professionId ? { professionId } : {}),
+      },
+    } as Href);
+  }
+
+  function openProfession(profession: Profession) {
+    router.push({
+      pathname: '/services/[slug]',
+      params: { slug: profession.slug, language },
+    } as Href);
+  }
+
+  function openRoute(pathname: string) {
+    router.push({ pathname, params: { language } } as unknown as Href);
+  }
+
+  function openSection(section: SectionKey) {
+    if (section === 'restaurants') {
+      const caterer = professions.find((profession) =>
+        RESTAURANT_PROFESSION_SLUGS.includes(profession.slug),
+      );
+      if (caterer) {
+        openProviders(undefined, caterer.id);
+        return;
+      }
+    }
+    if (section === 'transport') {
+      const driver = professions.find((profession) =>
+        TRANSPORT_PROFESSION_SLUGS.includes(profession.slug),
+      );
+      if (driver) {
+        openProviders(undefined, driver.id);
+        return;
+      }
+    }
+    openProviders();
+  }
+
+  const searchActive = searchQuery.trim().length >= 2;
+
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.brand}>
-              NSOMEX <Text style={styles.brandAccent}>CONNECT</Text>
-            </Text>
-            <Text style={styles.tagline}>Your world of trusted services</Text>
-          </View>
-          <TouchableOpacity style={styles.profileButton} onPress={() => router.push('/join')}>
-            <Text style={styles.profileLetter}>N</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.hero}>
-          <View style={styles.heroPill}>
-            <View style={styles.heroDot} />
-            <Text style={styles.heroEyebrow}>CONNECTING YOU TO PROFESSIONALS</Text>
-          </View>
-
-          <Text style={styles.heroTitle}>
-            Find the right help. <Text style={styles.heroHighlight}>Get it done.</Text>
-          </Text>
-
-          <Text style={styles.heroSubtitle}>
-            Discover skilled professionals and businesses for everyday services, all in one place.
-          </Text>
-
-          <View style={styles.searchBox}>
-            <Text style={styles.searchIcon}>⌕</Text>
-            <TextInput
-              style={styles.searchInput}
-              placeholder="What service do you need?"
-              placeholderTextColor="#8995A5"
-              value={search}
-              onChangeText={setSearch}
-              returnKeyType="search"
-            />
-            <TouchableOpacity
-              style={styles.searchButton}
-              onPress={() =>
-                router.push({
-                  pathname: '/providers',
-                  params: { search: search.trim(), language },
-                })
-              }
-            >
-              <Text style={styles.searchButtonText}>Go</Text>
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.heroFootnote}>Simple • Convenient • Connected</Text>
-        </View>
-
-        <View style={styles.quickActions}>
-          <TouchableOpacity
-            style={styles.primaryAction}
-            activeOpacity={0.85}
-            onPress={() => router.push('/bookings/new')}
-          >
-            <Text style={styles.actionIcon}>＋</Text>
-            <View style={styles.actionCopy}>
-              <Text style={styles.primaryActionTitle}>Book a service</Text>
-              <Text style={styles.primaryActionText}>Find help for your needs</Text>
-            </View>
-            <Text style={styles.actionArrow}>›</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.secondaryAction}
-            activeOpacity={0.85}
-            onPress={() => router.push('/bookings')}
-          >
-            <Text style={styles.secondaryIcon}>▤</Text>
-            <Text style={styles.secondaryTitle}>My bookings</Text>
-            <Text style={styles.secondaryText}>Track your requests</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.sectionHeader}>
-          <View>
-            <Text style={styles.sectionTitle}>Explore services</Text>
-            <Text style={styles.sectionSubtitle}>What can we help you with today?</Text>
-          </View>
-          <Text style={styles.sectionCount}>
-            {categories.length} {copy.categoryCount}
-          </Text>
-        </View>
-
-        {categoriesLoading ? (
-          <View style={styles.categoriesState}>
-            <ActivityIndicator color="#16804A" />
-            <Text style={styles.categoryStateText}>{copy.loadingFilters}</Text>
-          </View>
-        ) : categoriesError ? (
-          <View style={styles.categoriesState}>
-            <Text style={styles.categoryStateText}>{categoriesError}</Text>
-            <TouchableOpacity onPress={() => void loadCategories()}>
-              <Text style={styles.categoryRetry}>{copy.retry}</Text>
-            </TouchableOpacity>
-          </View>
-        ) : filteredCategories.length ? (
-          <View style={styles.categoryGrid}>
-            {filteredCategories.map((category) => (
-              <TouchableOpacity
-                key={category.id}
-                style={styles.categoryCard}
-                activeOpacity={0.8}
-                onPress={() =>
-                  router.push({
-                    pathname: '/providers',
-                    params: { categoryId: category.id, language },
-                  })
-                }
+      <Stack.Screen options={{ headerShown: false }} />
+      <View style={styles.header}>
+        <Text style={styles.brand}>NSOMEX CONNECT</Text>
+        <View style={styles.headerActions}>
+          <View style={styles.languageOptions}>
+            {(['en', 'fr'] as const).map((option) => (
+              <Pressable
+                key={option}
+                onPress={() => setLanguage(option)}
+                style={[styles.languageOption, language === option && styles.languageActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: language === option }}
+                accessibilityLabel={option.toUpperCase()}
               >
-                <View style={styles.categoryIcon}>
-                  <Text style={styles.categoryEmoji}>{categoryIcon(category.name)}</Text>
-                </View>
-                <Text style={styles.categoryName}>{category.name}</Text>
-                <Text style={styles.categoryArrow}>↗</Text>
-              </TouchableOpacity>
+                <Text style={styles.languageText}>{option.toUpperCase()}</Text>
+              </Pressable>
             ))}
           </View>
-        ) : (
-          <View style={styles.categoriesState}>
-            <Text style={styles.categoryStateText}>{copy.noCategories}</Text>
-          </View>
-        )}
-
-        <View style={styles.featuredHeader}>
-          <View>
-            <Text style={styles.sectionTitle}>{copy.results}</Text>
-            <Text style={styles.sectionSubtitle}>{copy.subtitle}</Text>
-          </View>
-          <View style={styles.verifiedPill}>
-            <Text style={styles.verifiedPillText}>✓ {copy.verified}</Text>
-          </View>
-        </View>
-
-        <View style={styles.emptyProviders}>
-          <View style={styles.emptyIllustration}>
-            <Text style={styles.emptyIcon}>♙</Text>
-          </View>
-          <Text style={styles.emptyTitle}>{copy.verifiedOnly}</Text>
-          <TouchableOpacity
-            style={styles.outlineButton}
-            onPress={() => router.push({ pathname: '/providers', params: { language } })}
+          <Pressable
+            style={styles.profileButton}
+            onPress={() => openRoute('/account')}
+            accessibilityRole="button"
+            accessibilityLabel={copy.profile}
           >
-            <Text style={styles.outlineButtonText}>{copy.browseProviders} →</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.joinCard}>
-          <View style={styles.joinTextArea}>
-            <Text style={styles.joinEyebrow}>GROW WITH NSOMEX</Text>
-            <Text style={styles.joinTitle}>Are you a professional?</Text>
-            <Text style={styles.joinDescription}>
-              Join our growing service marketplace. Register as an individual or a business and
-              connect with customers.
+            <Text style={styles.profileInitial}>
+              {(welcomeName?.[0] ?? 'N').toUpperCase()}
             </Text>
-            <TouchableOpacity
-              style={styles.joinButton}
-              onPress={() => router.push('/join')}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.joinButtonText}>Register as a provider →</Text>
-            </TouchableOpacity>
-          </View>
-          <Text style={styles.joinIllustration}>✦</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text style={styles.welcomeTitle}>
+          {welcomeName ? copy.welcome.replace('{name}', welcomeName) : copy.guestWelcome}
+        </Text>
+        <Text style={styles.location}>⌖ {copy.location}</Text>
+
+        <View style={styles.searchCard}>
+          <TextInput
+            style={styles.searchInput}
+            placeholder={copy.searchPlaceholder}
+            placeholderTextColor="#7A877C"
+            value={searchQuery}
+            onChangeText={handleSearchChange}
+            returnKeyType="search"
+            maxLength={200}
+            accessibilityLabel={copy.searchTitle}
+          />
+          {searchActive ? (
+            <View style={styles.searchResults}>
+              {searching ? (
+                <ActivityIndicator color="#16804A" />
+              ) : searchResults.length ? (
+                searchResults.map((provider) => (
+                  <ProviderCard
+                    key={provider.provider_id}
+                    provider={provider}
+                    language={language}
+                    onPress={() => openProvider(provider.provider_id)}
+                  />
+                ))
+              ) : (
+                <EmptyState title={copy.searchNoResults} hint={copy.searchNoResultsHint} />
+              )}
+            </View>
+          ) : null}
         </View>
 
-        <View style={styles.footer}>
-          <Text style={styles.footerBrand}>NSOMEX CONNECT</Text>
-          <Text style={styles.footerText}>Connect. Book. Get It Done.</Text>
-          <Text style={styles.footerCopyright}>A service marketplace by NSOMEX Technologies</Text>
-        </View>
+        {loading ? (
+          <View style={styles.center}>
+            <ActivityIndicator size="large" color="#16804A" />
+            <Text style={styles.muted}>{copy.loading}</Text>
+          </View>
+        ) : error && !providers.length && !professions.length ? (
+          <View style={styles.errorCard}>
+            <Text style={styles.errorText}>{error}</Text>
+            <Pressable onPress={() => void loadDashboard()}>
+              <Text style={styles.retry}>{copy.retry}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <View style={styles.sectionGrid}>
+              {SECTION_ORDER.map((section) => {
+                const title =
+                  section === 'services'
+                    ? copy.services
+                    : section === 'businesses'
+                      ? copy.businesses
+                      : section === 'restaurants'
+                        ? copy.restaurants
+                        : copy.transport;
+                const subtitle =
+                  section === 'services'
+                    ? copy.servicesSubtitle
+                    : section === 'businesses'
+                      ? copy.businessesSubtitle
+                      : section === 'restaurants'
+                        ? copy.restaurantsSubtitle
+                        : copy.transportSubtitle;
+                return (
+                  <Pressable
+                    key={section}
+                    style={styles.sectionCard}
+                    onPress={() => openSection(section)}
+                    accessibilityRole="button"
+                    accessibilityLabel={title}
+                  >
+                    <ImageBackground source={SECTION_IMAGES[section]} style={styles.sectionImage}>
+                      <View style={styles.sectionOverlay}>
+                        <Text style={styles.sectionTitleText}>{title}</Text>
+                        <Text style={styles.sectionSubtitle} numberOfLines={2}>
+                          {subtitle}
+                        </Text>
+                      </View>
+                    </ImageBackground>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {error ? (
+              <View style={styles.errorCard}>
+                <Text style={styles.errorText}>{error}</Text>
+                <Pressable onPress={() => void loadDashboard()}>
+                  <Text style={styles.retry}>{copy.retry}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            <SectionHeader
+              title={copy.popularServices}
+              actionLabel={copy.viewAll}
+              onAction={() => openProviders()}
+            />
+            {popularProfessions.length ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.horizontalContent}
+              >
+                {popularProfessions.map((profession) => (
+                  <Pressable
+                    key={profession.id}
+                    style={styles.popularCard}
+                    onPress={() => openProfession(profession)}
+                    accessibilityRole="button"
+                    accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
+                  >
+                    <Text style={styles.popularName} numberOfLines={2}>
+                      {profession.name}
+                    </Text>
+                    <Text style={styles.popularArrow}>›</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : (
+              <EmptyState title={copy.noPopularServices} />
+            )}
+
+            <SectionHeader
+              title={copy.nearbyProfessionals}
+              actionLabel={copy.viewAll}
+              onAction={() => openProviders()}
+            />
+            <HorizontalProviders
+              providers={availableProviders.slice(0, 10)}
+              language={language}
+              onOpen={(provider) => openProvider(provider.provider_id)}
+            />
+            {!availableProviders.length ? (
+              <EmptyState title={copy.noNearbyProfessionals} />
+            ) : null}
+
+            <SectionHeader
+              title={copy.featuredBusinesses}
+              actionLabel={copy.viewAll}
+              onAction={() => openProviders()}
+            />
+            <HorizontalProviders
+              providers={providers.slice(0, 10)}
+              language={language}
+              onOpen={(provider) => openProvider(provider.provider_id)}
+            />
+            {!providers.length ? <EmptyState title={copy.noFeaturedBusinesses} /> : null}
+
+            <SectionHeader
+              title={copy.restaurantsSection}
+              actionLabel={copy.viewProviders}
+              onAction={() => openProviders()}
+            />
+            <HorizontalProviders
+              providers={restaurantProviders}
+              language={language}
+              onOpen={(provider) => openProvider(provider.provider_id)}
+            />
+            {!restaurantProviders.length ? <EmptyState title={copy.noRestaurants} /> : null}
+
+            <SectionHeader
+              title={copy.transportProviders}
+              actionLabel={copy.viewProviders}
+              onAction={() => openProviders()}
+            />
+            <HorizontalProviders
+              providers={transportProviders}
+              language={language}
+              onOpen={(provider) => openProvider(provider.provider_id)}
+            />
+            {!transportProviders.length ? (
+              <EmptyState title={copy.noTransportProviders} />
+            ) : null}
+          </>
+        )}
       </ScrollView>
 
-      <View style={styles.bottomBar}>
-        <TouchableOpacity style={styles.tab} onPress={() => router.replace('/')}>
-          <Text style={styles.activeTabIcon}>⌂</Text>
-          <Text style={styles.activeTabLabel}>Home</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.tab}
-          onPress={() => router.push({ pathname: '/providers', params: { language } })}
-        >
-          <Text style={styles.tabIcon}>▦</Text>
-          <Text style={styles.tabLabel}>Services</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tab} onPress={() => router.push('/bookings')}>
-          <Text style={styles.tabIcon}>▤</Text>
-          <Text style={styles.tabLabel}>Bookings</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tab} onPress={() => router.push('/join')}>
-          <Text style={styles.tabIcon}>♙</Text>
-          <Text style={styles.tabLabel}>Join us</Text>
-        </TouchableOpacity>
+      <View style={styles.bottomNav}>
+        {(
+          [
+            { key: 'home', label: copy.home, pathname: '/', active: true },
+            { key: 'explore', label: copy.explore, pathname: '/providers', active: false },
+            { key: 'messages', label: copy.messages, pathname: '/messages', active: false },
+            { key: 'bookings', label: copy.bookings, pathname: '/bookings', active: false },
+            { key: 'account', label: copy.account, pathname: '/account', active: false },
+          ] as const
+        ).map((item) => (
+          <Pressable
+            key={item.key}
+            style={styles.navItem}
+            onPress={() => {
+              if (item.key === 'home') {
+                router.replace({ pathname: '/', params: { language } } as unknown as Href);
+              } else {
+                openRoute(item.pathname);
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: item.active }}
+            accessibilityLabel={item.label}
+          >
+            <Text style={[styles.navIcon, item.active && styles.navIconActive]}>
+              {item.key === 'home'
+                ? '⌂'
+                : item.key === 'explore'
+                  ? '⌕'
+                  : item.key === 'messages'
+                    ? '✉'
+                    : item.key === 'bookings'
+                      ? '▣'
+                      : '♙'}
+            </Text>
+            <Text style={[styles.navLabel, item.active && styles.navLabelActive]}>
+              {item.label}
+            </Text>
+          </Pressable>
+        ))}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F3F6FA' },
-  scrollContent: { paddingBottom: 24 },
+  container: { flex: 1, backgroundColor: '#F5F8F5' },
   header: {
-    backgroundColor: '#092C59',
-    paddingTop: 55,
-    paddingHorizontal: 21,
-    paddingBottom: 19,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-  },
-  brand: { color: '#FFFFFF', fontSize: 18, fontWeight: '900', letterSpacing: 1 },
-  brandAccent: { color: '#FFC928' },
-  tagline: { color: '#C6D6E9', fontSize: 11, marginTop: 5 },
-  profileButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    paddingTop: 54,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
     backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#FFC928',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5ECE6',
   },
-  profileLetter: { color: '#092C59', fontWeight: '900', fontSize: 18 },
-  hero: {
-    backgroundColor: '#0B376D',
-    paddingHorizontal: 21,
-    paddingTop: 27,
-    paddingBottom: 25,
-    borderBottomLeftRadius: 25,
-    borderBottomRightRadius: 25,
-  },
-  heroPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: '#174A80',
-    borderRadius: 20,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-  heroDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#FFC928', marginRight: 7 },
-  heroEyebrow: { color: '#E5EFFA', fontSize: 9, fontWeight: '800', letterSpacing: 1 },
-  heroTitle: { color: '#FFFFFF', fontSize: 31, lineHeight: 38, fontWeight: '900', marginTop: 17 },
-  heroHighlight: { color: '#FFC928' },
-  heroSubtitle: { color: '#D4E1F0', fontSize: 13, lineHeight: 21, marginTop: 10, maxWidth: 310 },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 13,
-    paddingLeft: 13,
-    paddingRight: 5,
-    marginTop: 22,
-    minHeight: 53,
-  },
-  searchIcon: { fontSize: 25, color: '#64758A', marginRight: 8 },
-  searchInput: { flex: 1, height: 49, color: '#142A43', fontSize: 13 },
-  searchButton: {
-    backgroundColor: '#FFC928',
-    borderRadius: 10,
-    paddingHorizontal: 17,
-    paddingVertical: 11,
-  },
-  searchButtonText: { color: '#092C59', fontWeight: '900', fontSize: 13 },
-  heroFootnote: { color: '#C4D6E9', fontSize: 10, marginTop: 13, letterSpacing: 0.5 },
-  quickActions: { flexDirection: 'row', gap: 11, paddingHorizontal: 19, marginTop: 18 },
-  primaryAction: {
-    flex: 1.15,
-    backgroundColor: '#FFC928',
-    borderRadius: 15,
-    padding: 14,
-    minHeight: 104,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  actionIcon: { fontSize: 27, color: '#092C59', fontWeight: '500', marginRight: 9 },
-  actionCopy: { flex: 1 },
-  primaryActionTitle: { color: '#092C59', fontWeight: '900', fontSize: 13 },
-  primaryActionText: { color: '#38516D', fontSize: 10, marginTop: 5 },
-  actionArrow: { color: '#092C59', fontSize: 23, marginLeft: 3 },
-  secondaryAction: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 15,
-    padding: 13,
-    minHeight: 104,
+  brand: { color: '#16804A', fontSize: 16, fontWeight: '900', letterSpacing: 1.2 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  languageOptions: { flexDirection: 'row', gap: 5 },
+  languageOption: {
     borderWidth: 1,
-    borderColor: '#E1E8F0',
-  },
-  secondaryIcon: { color: '#0B4A87', fontSize: 23, marginBottom: 5 },
-  secondaryTitle: { color: '#142A43', fontWeight: '900', fontSize: 13 },
-  secondaryText: { color: '#718096', fontSize: 10, marginTop: 5 },
-  sectionHeader: {
-    marginHorizontal: 20,
-    marginTop: 27,
-    marginBottom: 14,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  sectionTitle: { color: '#142A43', fontSize: 18, fontWeight: '900' },
-  sectionSubtitle: { color: '#718096', fontSize: 11, marginTop: 5 },
-  sectionCount: { color: '#718096', fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
-  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14 },
-  categoriesState: {
-    minHeight: 88,
-    marginHorizontal: 20,
-    padding: 16,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  categoryStateText: { color: '#66736A', fontSize: 12, textAlign: 'center', marginTop: 6 },
-  categoryRetry: { color: '#16804A', fontWeight: '800', fontSize: 12, marginTop: 8 },
-  categoryCard: {
-    width: '46%',
-    marginHorizontal: '2%',
-    marginBottom: 11,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 13,
-    minHeight: 101,
-    borderWidth: 1,
-    borderColor: '#E5EAF1',
-  },
-  categoryIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 12,
-    backgroundColor: '#EAF1FA',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  categoryEmoji: { fontSize: 21 },
-  categoryName: { color: '#142A43', fontSize: 13, fontWeight: '800', marginTop: 9 },
-  categoryArrow: { position: 'absolute', right: 13, bottom: 12, color: '#0B4A87', fontSize: 17 },
-  featuredHeader: {
-    marginHorizontal: 20,
-    marginTop: 18,
-    marginBottom: 13,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  verifiedPill: {
-    backgroundColor: '#E6F4EC',
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  verifiedPillText: { color: '#247448', fontSize: 9, fontWeight: '900' },
-  emptyProviders: {
-    backgroundColor: '#FFFFFF',
-    marginHorizontal: 20,
-    padding: 20,
+    borderColor: '#DDE6DE',
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E3EAF2',
-    alignItems: 'center',
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    backgroundColor: '#FFFFFF',
   },
-  emptyIllustration: {
-    width: 55,
-    height: 55,
-    borderRadius: 28,
-    backgroundColor: '#EAF1FA',
+  languageActive: { backgroundColor: '#EAF6EE', borderColor: '#16804A' },
+  languageText: { color: '#66736A', fontSize: 11, fontWeight: '800' },
+  profileButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#16804A',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 11,
   },
-  emptyIcon: { color: '#0B4A87', fontSize: 30 },
-  emptyTitle: { color: '#142A43', fontSize: 15, fontWeight: '900' },
-  emptyText: { color: '#718096', fontSize: 11, lineHeight: 18, textAlign: 'center', marginTop: 7 },
-  outlineButton: {
+  profileInitial: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  content: { padding: 16, paddingBottom: 28 },
+  welcomeTitle: { color: '#15251A', fontSize: 24, fontWeight: '900', lineHeight: 30 },
+  location: { color: '#66736A', fontSize: 13, fontWeight: '700', marginTop: 5 },
+  searchCard: {
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#0B4A87',
-    borderRadius: 9,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    marginTop: 14,
+    borderColor: '#E2EAE3',
+    borderRadius: 16,
+    padding: 10,
+    marginTop: 16,
   },
-  outlineButtonText: { color: '#0B4A87', fontSize: 11, fontWeight: '900' },
-  joinCard: {
-    marginHorizontal: 20,
-    marginTop: 19,
-    borderRadius: 17,
-    backgroundColor: '#092C59',
-    padding: 19,
-    flexDirection: 'row',
+  searchInput: {
+    backgroundColor: '#F8FAF8',
+    borderWidth: 1,
+    borderColor: '#DDE6DE',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 50,
+    color: '#15251A',
+    fontSize: 14,
+  },
+  searchResults: { marginTop: 10, gap: 8 },
+  sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 22 },
+  sectionCard: {
+    width: '48.5%',
+    minWidth: 150,
+    height: 118,
+    borderRadius: 16,
     overflow: 'hidden',
+    backgroundColor: '#16804A',
   },
-  joinTextArea: { flex: 1 },
-  joinEyebrow: { color: '#FFC928', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
-  joinTitle: { color: '#FFFFFF', fontSize: 19, fontWeight: '900', marginTop: 8 },
-  joinDescription: { color: '#D0DCEC', fontSize: 11, lineHeight: 18, marginTop: 7 },
-  joinButton: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#FFC928',
-    borderRadius: 9,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    marginTop: 14,
+  sectionImage: { width: '100%', height: '100%' },
+  sectionOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(7, 42, 22, 0.52)',
+    padding: 12,
+    justifyContent: 'flex-end',
   },
-  joinButtonText: { color: '#092C59', fontSize: 11, fontWeight: '900' },
-  joinIllustration: { color: '#FFC928', fontSize: 48, marginLeft: 5, marginTop: 3 },
-  footer: { alignItems: 'center', paddingHorizontal: 20, marginTop: 26, marginBottom: 10 },
-  footerBrand: { color: '#0B376D', fontSize: 12, fontWeight: '900', letterSpacing: 1.2 },
-  footerText: { color: '#718096', fontSize: 11, marginTop: 5 },
-  footerCopyright: { color: '#9AA6B5', fontSize: 9, marginTop: 7 },
-  bottomBar: {
+  sectionTitleText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  sectionSubtitle: { color: '#DDF2E4', fontSize: 11, lineHeight: 15, marginTop: 4 },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 26,
+    marginBottom: 12,
+  },
+  sectionTitle: { color: '#15251A', fontSize: 19, fontWeight: '900', flexShrink: 1 },
+  sectionAction: { color: '#16804A', fontSize: 13, fontWeight: '800', marginLeft: 12 },
+  horizontalContent: { gap: 10, paddingRight: 4 },
+  horizontalCard: { width: 292 },
+  popularCard: {
+    width: 150,
+    minHeight: 74,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2EAE3',
+    borderRadius: 14,
+    padding: 13,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  popularName: { color: '#15251A', fontSize: 14, fontWeight: '800', flex: 1, lineHeight: 19 },
+  popularArrow: { color: '#16804A', fontSize: 24, fontWeight: '700', marginLeft: 8 },
+  providerCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2EAE3',
+    borderRadius: 14,
+    padding: 12,
+  },
+  providerHeader: { flexDirection: 'row', alignItems: 'flex-start' },
+  avatar: { width: 54, height: 54, borderRadius: 27, backgroundColor: '#EAF6EE' },
+  avatarFallback: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: '#EAF6EE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitial: { color: '#16804A', fontSize: 21, fontWeight: '900' },
+  providerInfo: { flex: 1, marginLeft: 10 },
+  providerName: { color: '#15251A', fontSize: 15, fontWeight: '900' },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+  verifiedBadge: {
+    backgroundColor: '#EAF6EE',
+    borderRadius: 8,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+  },
+  verifiedBadgeText: { color: '#16804A', fontSize: 9, fontWeight: '900' },
+  availabilityText: { color: '#66736A', fontSize: 10, fontWeight: '700' },
+  providerMeta: { color: '#536358', fontSize: 11, lineHeight: 16, marginTop: 4 },
+  providerAreas: { color: '#16804A', fontSize: 11, lineHeight: 16, marginTop: 3 },
+  providerExperience: { color: '#66736A', fontSize: 10, lineHeight: 14, marginTop: 3 },
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2EAE3',
+    borderRadius: 14,
+    padding: 18,
+    alignItems: 'center',
+  },
+  emptyTitle: { color: '#15251A', fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  emptyHint: { color: '#66736A', fontSize: 12, lineHeight: 17, textAlign: 'center', marginTop: 5 },
+  center: { paddingVertical: 36, alignItems: 'center' },
+  muted: { color: '#66736A', fontSize: 13, lineHeight: 20, marginTop: 8 },
+  errorCard: {
+    backgroundColor: '#FCECEC',
+    padding: 13,
+    borderRadius: 10,
+    marginTop: 16,
+  },
+  errorText: { color: '#8E2525', lineHeight: 20 },
+  retry: { color: '#16804A', fontWeight: '800', marginTop: 8 },
+  bottomNav: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#E5EAF1',
-    paddingTop: 9,
-    paddingBottom: 17,
-    justifyContent: 'space-around',
+    borderTopColor: '#E5ECE6',
+    paddingHorizontal: 6,
+    paddingTop: 8,
+    paddingBottom: 18,
   },
-  tab: { alignItems: 'center', justifyContent: 'center', minWidth: 62 },
-  activeTabIcon: { color: '#0B4A87', fontSize: 22, fontWeight: '900' },
-  activeTabLabel: { color: '#0B4A87', fontSize: 10, fontWeight: '900', marginTop: 3 },
-  tabIcon: { color: '#8794A5', fontSize: 21 },
-  tabLabel: { color: '#8794A5', fontSize: 10, marginTop: 3 },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 5 },
+  navIcon: { color: '#66736A', fontSize: 21, lineHeight: 24 },
+  navIconActive: { color: '#16804A' },
+  navLabel: { color: '#66736A', fontSize: 10, fontWeight: '700', marginTop: 1 },
+  navLabelActive: { color: '#16804A' },
 });
+
+
+

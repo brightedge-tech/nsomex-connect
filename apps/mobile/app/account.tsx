@@ -15,12 +15,7 @@ import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { unregisterCurrentAndroidPushDevice } from '../lib/pushNotifications';
-import {
-  getOtpCooldownSeconds,
-  markOtpRequest,
-  normalizePhoneNumber,
-  sanitizeReturnTo,
-} from '../lib/auth';
+import { sanitizeReturnTo, validatePasswordStrength } from '../lib/auth';
 import {
   getTranslations,
   resolveLanguage,
@@ -28,40 +23,6 @@ import {
   type Language,
   type OnboardingRole,
 } from '../lib/translations';
-
-type AccountCopy = ReturnType<typeof getTranslations>['account'];
-
-function getAuthErrorMessage(reason: unknown, copy: AccountCopy, verifying: boolean) {
-  const code =
-    typeof reason === 'object' &&
-    reason !== null &&
-    'code' in reason &&
-    typeof reason.code === 'string'
-      ? reason.code.toLowerCase()
-      : '';
-  const message =
-    typeof reason === 'object' &&
-    reason !== null &&
-    'message' in reason &&
-    typeof reason.message === 'string'
-      ? reason.message.toLowerCase()
-      : '';
-
-  if (code.includes('rate') || code.includes('too_many') || message.includes('rate limit')) {
-    return copy.rateLimited;
-  }
-  if (verifying && (code.includes('expired') || message.includes('expired'))) {
-    return copy.expiredCode;
-  }
-  if (
-    verifying &&
-    (code.includes('otp') || message.includes('invalid') || message.includes('token'))
-  ) {
-    return copy.incorrectCode;
-  }
-
-  return verifying ? copy.verifyCodeError : copy.sendCodeError;
-}
 
 async function clearUnverifiedSession() {
   try {
@@ -79,7 +40,6 @@ export default function AccountScreen() {
     continue?: string;
     language?: string;
     returnTo?: string | string[];
-    phone?: string;
   }>();
   const role: OnboardingRole = params.role === 'provider' ? 'provider' : 'customer';
   const [language, setLanguage] = useState<Language>(resolveLanguage(params.language));
@@ -87,24 +47,10 @@ export default function AccountScreen() {
   const [mode, setMode] = useState<AuthMode>(params.mode === 'login' ? 'login' : 'signup');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState(params.phone ?? '');
-  const [otpCooldownSeconds, setOtpCooldownSeconds] = useState(() => {
-    const initialPhone = normalizePhoneNumber(params.phone ?? '');
-    return initialPhone ? getOtpCooldownSeconds(initialPhone) : 0;
-  });
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const autoContinueStarted = useRef(false);
-  const normalizedPhone = normalizePhoneNumber(phone);
-
-  useEffect(() => {
-    if (otpCooldownSeconds <= 0) return;
-    const timer = setTimeout(
-      () => setOtpCooldownSeconds((seconds) => Math.max(0, seconds - 1)),
-      1000,
-    );
-    return () => clearTimeout(timer);
-  }, [otpCooldownSeconds]);
 
   const continueToCustomerDestination = useCallback(() => {
     const returnTo = sanitizeReturnTo(params.returnTo);
@@ -123,7 +69,7 @@ export default function AccountScreen() {
           Alert.alert(copy.account.errorTitle, copy.account.accountError);
           return;
         }
-        if (data.session && !data.session.user.phone_confirmed_at) {
+        if (data.session && !data.session.user.email_confirmed_at) {
           setSession(null);
           void clearUnverifiedSession();
           return;
@@ -137,7 +83,7 @@ export default function AccountScreen() {
       });
 
     const { data } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      if (newSession && !newSession.user.phone_confirmed_at) {
+      if (newSession && !newSession.user.email_confirmed_at) {
         setSession(null);
         setTimeout(() => void clearUnverifiedSession(), 0);
         return;
@@ -238,51 +184,55 @@ export default function AccountScreen() {
       Alert.alert(copy.account.errorTitle, copy.account.invalidName);
       return;
     }
-    if (
-      mode === 'signup' &&
-      (cleanEmail.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail))
-    ) {
+    if (cleanEmail.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       Alert.alert(copy.account.errorTitle, copy.account.invalidEmail);
       return;
     }
-    if (!normalizedPhone) {
-      Alert.alert(copy.account.errorTitle, copy.account.invalidPhone);
+    if (!password) {
+      Alert.alert(copy.account.errorTitle, copy.account.missingInfo);
       return;
     }
-    if (getOtpCooldownSeconds(normalizedPhone) > 0) {
-      Alert.alert(copy.account.errorTitle, copy.account.rateLimited);
-      return;
+    if (mode === 'signup') {
+      const passwordCheck = validatePasswordStrength(password);
+      if (!passwordCheck.valid) {
+        Alert.alert(copy.account.errorTitle, passwordCheck.error ?? copy.account.passwordShort);
+        return;
+      }
     }
 
     setLoading(true);
 
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        phone: normalizedPhone,
-        options:
-          mode === 'signup'
-            ? {
-                shouldCreateUser: true,
-                data: { full_name: cleanName, email: cleanEmail },
-              }
-            : { shouldCreateUser: false },
-      });
-      if (error) throw error;
+      if (mode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: { data: { full_name: cleanName } },
+        });
+        if (error) throw error;
 
-      markOtpRequest(normalizedPhone);
-      setOtpCooldownSeconds(getOtpCooldownSeconds(normalizedPhone));
-      router.push({
-        pathname: '/auth/verify',
-        params: {
-          role,
-          mode,
-          phone: normalizedPhone,
-          language,
-          returnTo: sanitizeReturnTo(params.returnTo) ?? undefined,
-        },
-      } as unknown as Href);
+        if (data.session) {
+          setSession(data.session);
+          Alert.alert(copy.account.createTitle, copy.account.accountCreated);
+        } else {
+          Alert.alert(copy.account.checkEmail, copy.account.confirmEmail);
+          setMode('login');
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (error) throw error;
+        if (!data.session?.user.email_confirmed_at) {
+          await clearUnverifiedSession();
+          throw new Error('Email address is not confirmed');
+        }
+        setSession(data.session);
+      }
     } catch (error) {
-      Alert.alert(copy.account.errorTitle, getAuthErrorMessage(error, copy.account, false));
+      console.error('Unable to authenticate with email and password', error);
+      Alert.alert(copy.account.errorTitle, copy.account.accountError);
     } finally {
       setLoading(false);
     }
@@ -410,49 +360,41 @@ export default function AccountScreen() {
 
             <TextInput
               style={styles.input}
-              placeholder={copy.account.phone}
+              placeholder={copy.account.email}
               placeholderTextColor="#89958B"
-              value={phone}
-              onChangeText={(value) => {
-                setPhone(value);
-                const nextPhone = normalizePhoneNumber(value);
-                setOtpCooldownSeconds(nextPhone ? getOtpCooldownSeconds(nextPhone) : 0);
-              }}
-              keyboardType="phone-pad"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
-              autoComplete="tel"
-              accessibilityLabel={copy.account.phone}
+              autoComplete="email"
+              accessibilityLabel={copy.account.email}
+              maxLength={320}
             />
-            <Text style={styles.hint}>{copy.account.phoneHint}</Text>
 
-            {mode === 'signup' && (
-              <TextInput
-                style={styles.input}
-                placeholder={copy.account.email}
-                placeholderTextColor="#89958B"
-                value={email}
-                onChangeText={setEmail}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="email"
-                maxLength={320}
-              />
-            )}
+            <TextInput
+              style={styles.input}
+              placeholder={copy.account.password}
+              placeholderTextColor="#89958B"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              textContentType={mode === 'signup' ? 'newPassword' : 'password'}
+            />
 
             <Pressable
-              style={[styles.primaryButton, (loading || otpCooldownSeconds > 0) && styles.disabled]}
+              style={[styles.primaryButton, loading && styles.disabled]}
               onPress={() => void handleSubmit()}
-              disabled={loading || otpCooldownSeconds > 0}
+              disabled={loading}
             >
               {loading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.primaryButtonText}>
-                  {otpCooldownSeconds > 0
-                    ? copy.account.resendCountdown.replace('{seconds}', String(otpCooldownSeconds))
-                    : copy.account.sendCode}
+                  {mode === 'signup' ? copy.account.createAccount : copy.account.signIn}
                 </Text>
               )}
             </Pressable>
@@ -530,7 +472,6 @@ const styles = StyleSheet.create({
     marginTop: 16,
     color: '#15251A',
   },
-  hint: { color: '#66736A', fontSize: 12, marginTop: 7 },
   primaryButton: {
     backgroundColor: '#16804A',
     borderRadius: 11,

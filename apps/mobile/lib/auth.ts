@@ -1,6 +1,7 @@
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
 const protectedRoutePrefixes = [
+  '/',
   '/admin',
   '/bookings',
   '/messages',
@@ -43,11 +44,27 @@ export function sanitizeReturnTo(value?: string | string[]) {
   if (!candidate || !candidate.startsWith('/') || candidate.startsWith('//')) return null;
 
   const path = candidate.split(/[?#]/, 1)[0];
+  if (path === '/') return candidate;
   if (!protectedRoutePrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
     return null;
   }
 
   return candidate;
+}
+
+export type PasswordValidation = { valid: boolean; error: string | null };
+
+export function validatePasswordStrength(password: string): PasswordValidation {
+  if (password.length < 9) {
+    return { valid: false, error: 'Password must be at least 9 characters long.' };
+  }
+  if (!/[A-Za-z]/.test(password)) {
+    return { valid: false, error: 'Password must contain at least one letter.' };
+  }
+  if (!/[0-9]/.test(password)) {
+    return { valid: false, error: 'Password must contain at least one number.' };
+  }
+  return { valid: true, error: null };
 }
 
 export function appendQueryParams(

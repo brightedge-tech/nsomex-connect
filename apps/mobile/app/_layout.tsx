@@ -155,11 +155,8 @@ function useAuthenticationGuard() {
 
   const returnTo = appendQueryParams(pathname, searchParams);
   const routeRole = pathname.startsWith('/provider/') ? 'provider' : 'customer';
-  const isPublicRoute =
-    pathname === '/' ||
-    pathname === '/join' ||
-    pathname === '/account' ||
-    pathname === '/auth/verify';
+  const isPublicRoute = pathname === '/join' || pathname === '/account' || pathname === '/auth/verify';
+  const requiresDashboardAuth = pathname === '/';
 
   useEffect(() => {
     let active = true;
@@ -169,7 +166,7 @@ function useAuthenticationGuard() {
         setAuthStatus('guest');
         return;
       }
-      if (!session.user.phone_confirmed_at) {
+      if (!session.user.email_confirmed_at) {
         setTimeout(() => {
           void supabase.auth
             .signOut({ scope: 'local' })
@@ -218,11 +215,11 @@ function useAuthenticationGuard() {
         params: {
           role: routeRole,
           mode: 'login',
-          returnTo: sanitizeReturnTo(returnTo) ?? undefined,
+          returnTo: sanitizeReturnTo(returnTo) ?? (requiresDashboardAuth ? '/' : undefined),
         },
       } as Href);
     }
-  }, [authStatus, isPublicRoute, returnTo, rootNavigationState?.key, routeRole]);
+  }, [authStatus, isPublicRoute, requiresDashboardAuth, returnTo, rootNavigationState?.key, routeRole]);
 
   return authStatus;
 }

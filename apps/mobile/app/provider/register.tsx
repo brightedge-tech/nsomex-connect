@@ -144,7 +144,7 @@ export default function ProviderRegistration() {
 
       <Text style={styles.heading}>Your information</Text>
 
-      <Text style={styles.label}>Contact person's full name *</Text>
+      <Text style={styles.label}>Contact person&apos;s full name *</Text>
       <TextInput
         style={styles.input}
         placeholder="Enter full name"

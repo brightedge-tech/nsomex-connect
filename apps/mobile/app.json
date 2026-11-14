@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "NSOMEX Connect",
@@ -6,15 +7,29 @@
     "description": "Connect customers with trusted service providers.",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.nsomex.connect"
     },
     "android": {
-      "package": "com.nsomex.connect"
+      "package": "com.nsomex.connect",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#FFFFFF"
+      }
     },
     "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash.png",
+          "imageWidth": 250,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
+        }
+      ],
       "expo-router",
       "expo-status-bar",
       "expo-secure-store",
