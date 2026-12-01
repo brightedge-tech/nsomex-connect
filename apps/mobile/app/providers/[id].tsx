@@ -22,7 +22,42 @@ type ProviderProfile = {
   availability_status: 'available' | 'unavailable' | 'busy';
   service_mode: string;
   avatar_url: string | null;
-  verification_status: 'verified';
+  verification_status: string;
+  provider_type: 'business' | 'restaurant' | 'service_provider' | 'transportation';
+  category_name: string | null;
+  business_address: string | null;
+  public_phone: string | null;
+  public_whatsapp: string | null;
+  logo_path: string | null;
+  cover_image_path: string | null;
+  logo_url?: string | null;
+  cover_image_url?: string | null;
+};
+type MarketplaceItem = {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number | null;
+  currency_code: string | null;
+  pricing_type: string;
+  availability: string;
+  category_name?: string | null;
+  image_urls: string[];
+};
+type SignedListingImage = {
+  id: string;
+  storage_path: string;
+  listing_id: string;
+  image_url: string;
+};
+type TransportInfo = {
+  vehicle_type: string;
+  vehicle_description: string | null;
+  passenger_capacity: number | null;
+  cargo_capacity_kg: number | null;
+  price: number | null;
+  currency_code: string | null;
+  pricing_type: string;
 };
 type ProviderService = {
   id: string;
@@ -80,6 +115,9 @@ export default function ProviderDetailScreen() {
   const copy = getTranslations(language).providerDetail;
   const [profile, setProfile] = useState<ProviderProfile | null>(null);
   const [services, setServices] = useState<ProviderService[]>([]);
+  const [products, setProducts] = useState<MarketplaceItem[]>([]);
+  const [menuItems, setMenuItems] = useState<MarketplaceItem[]>([]);
+  const [transportInfo, setTransportInfo] = useState<TransportInfo | null>(null);
   const [areas, setAreas] = useState<Area[]>([]);
   const [hours, setHours] = useState<WorkingHour[]>([]);
   const [exceptions, setExceptions] = useState<AvailabilityException[]>([]);
@@ -102,6 +140,9 @@ export default function ProviderDetailScreen() {
       const [
         profileResult,
         serviceResult,
+        productResult,
+        menuResult,
+        transportResult,
         areaResult,
         hoursResult,
         exceptionsResult,
@@ -112,7 +153,7 @@ export default function ProviderDetailScreen() {
         supabase
           .from('provider_directory')
           .select(
-            'provider_id, professional_name, description, years_experience, availability_status, service_mode, avatar_url, verification_status',
+            'provider_id, professional_name, description, years_experience, availability_status, service_mode, avatar_url, verification_status, provider_type, category_id, category_name, business_address, public_phone, public_whatsapp, logo_path, cover_image_path',
           )
           .eq('provider_id', providerId)
           .maybeSingle(),
@@ -124,6 +165,29 @@ export default function ProviderDetailScreen() {
           .eq('provider_id', providerId)
           .eq('is_active', true)
           .limit(100),
+        supabase
+          .from('provider_products')
+          .select('id, name, description, price, pricing_type, stock_status, currencies(code)')
+          .eq('provider_id', providerId)
+          .eq('publication_status', 'published')
+          .order('created_at', { ascending: false })
+          .limit(100),
+        supabase
+          .from('restaurant_menu_items')
+          .select(
+            'id, name, description, price, pricing_type, availability_status, restaurant_menu_categories(name), currencies(code)',
+          )
+          .eq('provider_id', providerId)
+          .eq('publication_status', 'published')
+          .order('created_at', { ascending: false })
+          .limit(100),
+        supabase
+          .from('provider_transport_profiles')
+          .select(
+            'vehicle_type, vehicle_description, passenger_capacity, cargo_capacity_kg, price, pricing_type, currencies(code)',
+          )
+          .eq('provider_id', providerId)
+          .maybeSingle(),
         supabase
           .from('provider_public_service_areas')
           .select('city_id, city_name, region_name, country_name')
@@ -166,6 +230,9 @@ export default function ProviderDetailScreen() {
 
       if (profileResult.error) throw profileResult.error;
       if (serviceResult.error) throw serviceResult.error;
+      if (productResult.error) throw productResult.error;
+      if (menuResult.error) throw menuResult.error;
+      if (transportResult.error) throw transportResult.error;
       if (areaResult.error) throw areaResult.error;
       if (hoursResult.error) throw hoursResult.error;
       if (exceptionsResult.error) throw exceptionsResult.error;
@@ -175,6 +242,18 @@ export default function ProviderDetailScreen() {
       if (!profileResult.data) throw new Error(copy.loadError);
 
       const profileData = profileResult.data as ProviderProfile;
+      const { data: logoResult, error: logoError } = profileData.logo_path
+        ? await supabase.storage
+            .from('marketplace-images')
+            .createSignedUrl(profileData.logo_path, 15 * 60)
+        : { data: null, error: null };
+      if (logoError) throw logoError;
+      const { data: coverResult, error: coverError } = profileData.cover_image_path
+        ? await supabase.storage
+            .from('marketplace-images')
+            .createSignedUrl(profileData.cover_image_path, 15 * 60)
+        : { data: null, error: null };
+      if (coverError) throw coverError;
       const rawServices = (serviceResult.data ?? []) as Record<string, unknown>[];
       const serviceData: ProviderService[] = rawServices.map((row) => {
         const service = row.services as {
@@ -220,8 +299,99 @@ export default function ProviderDetailScreen() {
         }),
       );
 
-      setProfile(profileData);
+      const signListingImages = async (
+        table: 'provider_product_images' | 'restaurant_menu_item_images',
+        idColumn: 'product_id' | 'menu_item_id',
+        ids: string[],
+      ): Promise<SignedListingImage[]> => {
+        if (!ids.length) return [];
+        const { data, error: imageError } = await supabase
+          .from(table)
+          .select(`id, storage_path, ${idColumn}`)
+          .eq('provider_id', providerId)
+          .in(idColumn, ids)
+          .order('sort_order')
+          .limit(500);
+        if (imageError) throw imageError;
+        const signedImages = await Promise.all(
+          (data ?? []).map(async (image) => {
+            const { data: signedData, error: signedError } = await supabase.storage
+              .from('marketplace-images')
+              .createSignedUrl(image.storage_path, 15 * 60);
+            if (signedError) throw signedError;
+            const listingId = 'product_id' in image ? image.product_id : image.menu_item_id;
+            return {
+              id: image.id as string,
+              storage_path: image.storage_path as string,
+              listing_id: listingId as string,
+              image_url: signedData.signedUrl,
+            };
+          }),
+        );
+        return signedImages;
+      };
+      const productRows = (productResult.data ?? []) as Record<string, unknown>[];
+      const menuRows = (menuResult.data ?? []) as Record<string, unknown>[];
+      const [productImages, menuImages] = await Promise.all([
+        signListingImages(
+          'provider_product_images',
+          'product_id',
+          productRows.map((row) => row.id as string),
+        ),
+        signListingImages(
+          'restaurant_menu_item_images',
+          'menu_item_id',
+          menuRows.map((row) => row.id as string),
+        ),
+      ]);
+      const mapListing = (
+        row: Record<string, unknown>,
+        images: SignedListingImage[],
+        availability: string,
+      ): MarketplaceItem => {
+        const currency = row.currencies as { code: string } | null;
+        const category = row.restaurant_menu_categories as { name: string } | null | undefined;
+        return {
+          id: row.id as string,
+          name: row.name as string,
+          description: row.description as string | null,
+          price: row.price as number | null,
+          currency_code: currency?.code ?? null,
+          pricing_type: row.pricing_type as string,
+          availability,
+          category_name: category?.name ?? null,
+          image_urls: images
+            .filter((image) => image.listing_id === row.id)
+            .map((image) => image.image_url),
+        };
+      };
+      setProfile({
+        ...profileData,
+        logo_url: logoResult?.signedUrl ?? null,
+        cover_image_url: coverResult?.signedUrl ?? null,
+      });
       setServices(serviceData);
+      setProducts(
+        productRows.map((row) => mapListing(row, productImages, row.stock_status as string)),
+      );
+      setMenuItems(
+        menuRows.map((row) => mapListing(row, menuImages, row.availability_status as string)),
+      );
+      const transportRow = transportResult.data as
+        (Record<string, unknown> & { currencies: { code: string } | null }) | null;
+      setTransportInfo(
+        transportRow
+          ? {
+              vehicle_type: transportRow.vehicle_type as string,
+              vehicle_description: transportRow.vehicle_description as string | null,
+              passenger_capacity: transportRow.passenger_capacity as number | null,
+              cargo_capacity_kg: transportRow.cargo_capacity_kg as number | null,
+              price: transportRow.price as number | null,
+              currency_code: transportRow.currencies?.code ?? null,
+              pricing_type: transportRow.pricing_type as string,
+            }
+          : null,
+      );
       setAreas((areaResult.data ?? []) as Area[]);
       setHours((hoursResult.data ?? []) as WorkingHour[]);
       setExceptions((exceptionsResult.data ?? []) as AvailabilityException[]);
@@ -298,6 +468,18 @@ export default function ProviderDetailScreen() {
     });
   }
 
+  function getListingPrice(item: MarketplaceItem) {
+    if (item.price !== null) {
+      const amount = `${item.currency_code ?? ''} ${new Intl.NumberFormat(
+        language === 'fr' ? 'fr-FR' : 'en',
+      ).format(Number(item.price))}`.trim();
+      return item.pricing_type === 'starting_from' ? `${copy.priceStartingFrom} ${amount}` : amount;
+    }
+    if (item.pricing_type === 'request_quote') return copy.requestQuote;
+    if (item.pricing_type === 'negotiable') return copy.priceNegotiable;
+    return copy.noPublicPrice;
+  }
+
   function openRequest(service: ProviderService) {
     router.push({
       pathname: '/bookings/new',
@@ -351,8 +533,14 @@ export default function ProviderDetailScreen() {
         ) : profile ? (
           <>
             <View style={styles.profileCard}>
-              {profile.avatar_url ? (
-                <Image source={{ uri: profile.avatar_url }} style={styles.avatar} />
+              {profile.cover_image_url ? (
+                <Image source={{ uri: profile.cover_image_url }} style={styles.coverImage} />
+              ) : null}
+              {profile.logo_url || profile.avatar_url ? (
+                <Image
+                  source={{ uri: profile.logo_url ?? profile.avatar_url ?? '' }}
+                  style={styles.avatar}
+                />
               ) : (
                 <View style={styles.avatarFallback}>
                   <Text style={styles.avatarInitial}>
@@ -361,9 +549,36 @@ export default function ProviderDetailScreen() {
                 </View>
               )}
               <Text style={styles.name}>{profile.professional_name}</Text>
-              <View style={styles.verifiedBadge}>
-                <Text style={styles.verifiedText}>✓ {copy.verified}</Text>
-              </View>
+              {profile.verification_status === 'verified' ? (
+                <View style={styles.verifiedBadge}>
+                  <Text style={styles.verifiedText}>✓ {copy.verified}</Text>
+                </View>
+              ) : profile.verification_status === 'pending' ||
+                profile.verification_status === 'under_review' ? (
+                <View style={styles.pendingBadge}>
+                  <Text style={styles.pendingBadgeText}>{copy.pending}</Text>
+                </View>
+              ) : null}
+              {profile.category_name ? (
+                <Text style={styles.status}>
+                  {copy.category}: {profile.category_name}
+                </Text>
+              ) : null}
+              {profile.business_address ? (
+                <Text style={styles.status}>
+                  {copy.address}: {profile.business_address}
+                </Text>
+              ) : null}
+              {profile.public_phone ? (
+                <Text style={styles.status}>
+                  {copy.phone}: {profile.public_phone}
+                </Text>
+              ) : null}
+              {profile.public_whatsapp ? (
+                <Text style={styles.status}>
+                  {copy.whatsapp}: {profile.public_whatsapp}
+                </Text>
+              ) : null}
               <Text style={styles.status}>
                 {profile.availability_status === 'available'
                   ? copy.available
@@ -378,6 +593,98 @@ export default function ProviderDetailScreen() {
                 <Text style={styles.description}>{profile.description}</Text>
               ) : null}
             </View>
+
+            {profile.provider_type === 'business' ? (
+              <Section title={copy.products}>
+                {products.length ? (
+                  products.map((item) => (
+                    <View key={item.id} style={styles.marketplaceItem}>
+                      {item.image_urls[0] ? (
+                        <Image
+                          source={{ uri: item.image_urls[0] }}
+                          style={styles.marketplaceImage}
+                        />
+                      ) : null}
+                      <View style={styles.marketplaceItemCopy}>
+                        <Text style={styles.marketplaceItemName}>{item.name}</Text>
+                        {item.description ? (
+                          <Text style={styles.body}>{item.description}</Text>
+                        ) : null}
+                        <Text style={styles.marketplaceItemPrice}>{getListingPrice(item)}</Text>
+                        {item.availability === 'out_of_stock' ? (
+                          <Text style={styles.muted}>{copy.stockOut}</Text>
+                        ) : null}
+                      </View>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={styles.muted}>{copy.noCatalogItems}</Text>
+                )}
+              </Section>
+            ) : null}
+
+            {profile.provider_type === 'restaurant' ? (
+              <Section title={copy.menu}>
+                {menuItems.length ? (
+                  menuItems.map((item) => (
+                    <View key={item.id} style={styles.marketplaceItem}>
+                      {item.image_urls[0] ? (
+                        <Image
+                          source={{ uri: item.image_urls[0] }}
+                          style={styles.marketplaceImage}
+                        />
+                      ) : null}
+                      <View style={styles.marketplaceItemCopy}>
+                        {item.category_name ? (
+                          <Text style={styles.sectionSubtitle}>{item.category_name}</Text>
+                        ) : null}
+                        <Text style={styles.marketplaceItemName}>{item.name}</Text>
+                        {item.description ? (
+                          <Text style={styles.body}>{item.description}</Text>
+                        ) : null}
+                        <Text style={styles.marketplaceItemPrice}>{getListingPrice(item)}</Text>
+                        {item.availability === 'unavailable' ? (
+                          <Text style={styles.muted}>{copy.unavailableItem}</Text>
+                        ) : null}
+                      </View>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={styles.muted}>{copy.noCatalogItems}</Text>
+                )}
+              </Section>
+            ) : null}
+
+            {profile.provider_type === 'transportation' && transportInfo ? (
+              <Section title={copy.transport}>
+                <Text style={styles.body}>{transportInfo.vehicle_type.replace(/_/g, ' ')}</Text>
+                {transportInfo.vehicle_description ? (
+                  <Text style={styles.body}>{transportInfo.vehicle_description}</Text>
+                ) : null}
+                {transportInfo.passenger_capacity ? (
+                  <Text style={styles.body}>
+                    {copy.passengerCapacity}: {transportInfo.passenger_capacity}
+                  </Text>
+                ) : null}
+                {transportInfo.cargo_capacity_kg ? (
+                  <Text style={styles.body}>
+                    {copy.cargoCapacity}: {transportInfo.cargo_capacity_kg} kg
+                  </Text>
+                ) : null}
+                <Text style={styles.marketplaceItemPrice}>
+                  {getListingPrice({
+                    id: profile.provider_id,
+                    name: profile.professional_name,
+                    description: null,
+                    image_urls: [],
+                    availability: 'available',
+                    price: transportInfo.price,
+                    currency_code: transportInfo.currency_code,
+                    pricing_type: transportInfo.pricing_type,
+                  })}
+                </Text>
+              </Section>
+            ) : null}
 
             <Section title={copy.professions}>
               {services.some((service) => service.profession_name) ? (
@@ -621,6 +928,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 20,
   },
+  coverImage: { width: '100%', height: 140, borderRadius: 12, marginBottom: 14 },
   avatar: { width: 92, height: 92, borderRadius: 46, backgroundColor: '#EAF6EE' },
   avatarFallback: {
     width: 92,
@@ -640,6 +948,14 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   verifiedText: { color: '#16804A', fontSize: 11, fontWeight: '900' },
+  pendingBadge: {
+    backgroundColor: '#FFF5DE',
+    borderRadius: 10,
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    marginTop: 8,
+  },
+  pendingBadgeText: { color: '#956A00', fontSize: 11, fontWeight: '900' },
   status: { color: '#536358', fontSize: 13, fontWeight: '700', marginTop: 8 },
   experience: { color: '#66736A', fontSize: 13, marginTop: 5 },
   description: {
@@ -665,6 +981,18 @@ const styles = StyleSheet.create({
     marginTop: -4,
     marginBottom: 10,
   },
+  marketplaceItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#EDF1ED',
+    paddingVertical: 12,
+  },
+  marketplaceImage: { width: 76, height: 76, borderRadius: 10, backgroundColor: '#EAF6EE' },
+  marketplaceItemCopy: { flex: 1, gap: 4 },
+  marketplaceItemName: { color: '#15251A', fontSize: 14, fontWeight: '800' },
+  marketplaceItemPrice: { color: '#16804A', fontSize: 13, fontWeight: '800', marginTop: 5 },
   body: { color: '#536358', fontSize: 13, lineHeight: 20 },
   muted: { color: '#66736A', fontSize: 13, lineHeight: 20 },
   chipList: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },

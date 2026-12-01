@@ -2,6 +2,11 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import {
+  listManagedProviderProfiles,
+  setActiveProviderProfileId,
+  type ManagedProviderProfile,
+} from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 
@@ -15,123 +20,149 @@ type Summary = {
 };
 type Notification = { id: string; title: string; message: string; created_at: string };
 type ProviderInfo = {
+  provider_id: string;
+  provider_type: string;
   name: string;
   verification_status: string;
+  publication_status: string;
   active_services: number;
   profile_completion: number;
 };
 
 export default function ProviderDashboardScreen() {
-  const params = useLocalSearchParams<{ language?: string }>();
+  const params = useLocalSearchParams<{
+    language?: string | string[];
+    providerId?: string | string[];
+  }>();
+  const requestedProviderId = Array.isArray(params.providerId)
+    ? params.providerId[0]
+    : params.providerId;
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).providerOperations;
   const [summary, setSummary] = useState<Summary | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [provider, setProvider] = useState<ProviderInfo | null>(null);
+  const [providerProfiles, setProviderProfiles] = useState<ManagedProviderProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const { data: userResult, error: userError } = await supabase.auth.getUser();
-      if (userError) throw userError;
-      if (!userResult.user) throw new Error(copy.signInRequired);
+  const loadDashboard = useCallback(
+    async (targetProviderId?: string) => {
+      setLoading(true);
+      setError('');
+      try {
+        const { data: userResult, error: userError } = await supabase.auth.getUser();
+        if (userError) throw userError;
+        if (!userResult.user) throw new Error(copy.signInRequired);
 
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('id, display_name, first_name, avatar_url')
-        .eq('user_id', userResult.user.id)
-        .single();
-      if (profileError) throw profileError;
-
-      const { data: providerProfile, error: providerProfileError } = await supabase
-        .from('provider_profiles')
-        .select('id, professional_name, description, verification_status')
-        .eq('profile_id', profile.id)
-        .maybeSingle();
-      if (providerProfileError) throw providerProfileError;
-      if (!providerProfile) throw new Error(copy.signInRequired);
-
-      const [
-        summaryResult,
-        confirmationResult,
-        notificationResult,
-        serviceCountResult,
-        areaCountResult,
-        hoursCountResult,
-      ] = await Promise.all([
-        supabase.rpc('provider_dashboard_summary'),
-        supabase.rpc('provider_awaiting_customer_confirmation_count'),
-        supabase
-          .from('notifications')
-          .select('id, title, message, created_at')
+        const { data: profile, error: profileError } = await supabase
+          .from('profiles')
+          .select('id, display_name, first_name, avatar_url')
           .eq('user_id', userResult.user.id)
-          .order('created_at', { ascending: false })
-          .limit(8),
-        supabase
-          .from('provider_services')
-          .select('id', { count: 'exact', head: true })
-          .eq('provider_id', providerProfile.id)
-          .eq('is_active', true),
-        supabase
-          .from('provider_service_areas')
-          .select('id', { count: 'exact', head: true })
-          .eq('provider_id', providerProfile.id),
-        supabase
-          .from('provider_availability')
-          .select('id', { count: 'exact', head: true })
-          .eq('provider_id', providerProfile.id)
-          .eq('is_available', true),
-      ]);
-      if (summaryResult.error) throw summaryResult.error;
-      if (confirmationResult.error) throw confirmationResult.error;
-      if (notificationResult.error) throw notificationResult.error;
-      if (serviceCountResult.error) throw serviceCountResult.error;
-      if (areaCountResult.error) throw areaCountResult.error;
-      if (hoursCountResult.error) throw hoursCountResult.error;
+          .single();
+        if (profileError) throw profileError;
 
-      const summaryRow = (summaryResult.data ?? [])[0] as Summary | undefined;
-      if (!summaryRow) throw new Error(copy.dashboardError);
-      setSummary({
-        ...summaryRow,
-        awaiting_confirmation_jobs: Number(confirmationResult.data ?? 0),
-      });
-      setNotifications((notificationResult.data ?? []) as Notification[]);
-      const activeServices = serviceCountResult.count ?? 0;
-      const completionParts = [
-        Boolean(providerProfile.professional_name.trim()),
-        Boolean(providerProfile.description?.trim()),
-        Boolean(profile.avatar_url),
-        activeServices > 0,
-        (areaCountResult.count ?? 0) > 0,
-        (hoursCountResult.count ?? 0) > 0,
-      ];
-      setProvider({
-        name:
-          providerProfile.professional_name ||
-          profile.display_name ||
-          profile.first_name ||
-          userResult.user.phone ||
-          '',
-        verification_status: providerProfile.verification_status,
-        active_services: activeServices,
-        profile_completion: Math.round(
-          (completionParts.filter(Boolean).length / completionParts.length) * 100,
-        ),
-      });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : copy.dashboardError);
-    } finally {
-      setLoading(false);
-    }
-  }, [copy.dashboardError, copy.signInRequired]);
+        const managedProviders = await listManagedProviderProfiles();
+        if (!managedProviders.length) throw new Error(copy.signInRequired);
+        const selectedProvider = targetProviderId
+          ? managedProviders.find((item) => item.provider_id === targetProviderId)
+          : managedProviders[0];
+        if (!selectedProvider) throw new Error(copy.signInRequired);
+        const providerProfile = selectedProvider;
+        await setActiveProviderProfileId(providerProfile.provider_id);
+        setProviderProfiles(managedProviders);
+
+        const { data: providerDetails, error: providerDetailsError } = await supabase
+          .from('provider_profiles')
+          .select('id, professional_name, description, verification_status')
+          .eq('id', providerProfile.provider_id)
+          .single();
+        if (providerDetailsError) throw providerDetailsError;
+
+        const [notificationResult, serviceCountResult, areaCountResult, hoursCountResult] =
+          await Promise.all([
+            supabase
+              .from('notifications')
+              .select('id, title, message, created_at')
+              .eq('user_id', userResult.user.id)
+              .order('created_at', { ascending: false })
+              .limit(8),
+            supabase
+              .from('provider_services')
+              .select('id', { count: 'exact', head: true })
+              .eq('provider_id', providerProfile.provider_id)
+              .eq('is_active', true),
+            supabase
+              .from('provider_service_areas')
+              .select('id', { count: 'exact', head: true })
+              .eq('provider_id', providerProfile.provider_id),
+            supabase
+              .from('provider_availability')
+              .select('id', { count: 'exact', head: true })
+              .eq('provider_id', providerProfile.provider_id)
+              .eq('is_available', true),
+          ]);
+        if (notificationResult.error) throw notificationResult.error;
+        if (serviceCountResult.error) throw serviceCountResult.error;
+        if (areaCountResult.error) throw areaCountResult.error;
+        if (hoursCountResult.error) throw hoursCountResult.error;
+
+        if (providerProfile.verification_status === 'verified') {
+          const [summaryResult, confirmationResult] = await Promise.all([
+            supabase.rpc('provider_dashboard_summary'),
+            supabase.rpc('provider_awaiting_customer_confirmation_count'),
+          ]);
+          if (summaryResult.error) throw summaryResult.error;
+          if (confirmationResult.error) throw confirmationResult.error;
+          const summaryRow = (summaryResult.data ?? [])[0] as Summary | undefined;
+          if (!summaryRow) throw new Error(copy.dashboardError);
+          setSummary({
+            ...summaryRow,
+            awaiting_confirmation_jobs: Number(confirmationResult.data ?? 0),
+          });
+        } else {
+          setSummary(null);
+        }
+
+        setNotifications((notificationResult.data ?? []) as Notification[]);
+        const activeServices = serviceCountResult.count ?? 0;
+        const completionParts = [
+          Boolean(providerDetails.professional_name.trim()),
+          Boolean(providerDetails.description?.trim()),
+          Boolean(profile.avatar_url),
+          activeServices > 0,
+          (areaCountResult.count ?? 0) > 0,
+          (hoursCountResult.count ?? 0) > 0,
+        ];
+        setProvider({
+          provider_id: providerProfile.provider_id,
+          provider_type: providerProfile.provider_type,
+          name:
+            providerDetails.professional_name ||
+            profile.display_name ||
+            profile.first_name ||
+            userResult.user.phone ||
+            '',
+          verification_status: providerProfile.verification_status,
+          publication_status: providerProfile.publication_status,
+          active_services: activeServices,
+          profile_completion: Math.round(
+            (completionParts.filter(Boolean).length / completionParts.length) * 100,
+          ),
+        });
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : copy.dashboardError);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [copy.dashboardError, copy.signInRequired],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      void loadDashboard();
-    }, [loadDashboard]),
+      void loadDashboard(requestedProviderId);
+    }, [loadDashboard, requestedProviderId]),
   );
 
   function open(
@@ -140,11 +171,26 @@ export default function ProviderDashboardScreen() {
       | '/provider/jobs'
       | '/provider/profile'
       | '/provider/portfolio'
+      | '/provider/storefront'
+      | '/provider/products'
+      | '/provider/menu'
       | '/provider/services'
       | '/provider/coverage'
       | '/messages',
   ) {
-    router.push({ pathname: path, params: { language } } as Href);
+    router.push({
+      pathname: path,
+      params: { language, providerId: provider?.provider_id },
+    } as Href);
+  }
+
+  async function selectProviderProfile(providerId: string) {
+    try {
+      await setActiveProviderProfileId(providerId);
+      await loadDashboard(providerId);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.dashboardError);
+    }
   }
 
   function openNotificationPreferences() {
@@ -203,7 +249,10 @@ export default function ProviderDashboardScreen() {
         ) : error ? (
           <View style={styles.errorCard}>
             <Text style={styles.errorText}>{error}</Text>
-            <Pressable style={styles.retryButton} onPress={() => void loadDashboard()}>
+            <Pressable
+              style={styles.retryButton}
+              onPress={() => void loadDashboard(requestedProviderId)}
+            >
               <Text style={styles.retryText}>{copy.retry}</Text>
             </Pressable>
           </View>
@@ -220,9 +269,34 @@ export default function ProviderDashboardScreen() {
                     provider.verification_status as keyof typeof copy.providerStatuses
                   ] ?? provider.verification_status}
                 </Text>
+                <Text style={styles.welcomeStatus}>
+                  {copy.publicationStatus}: {provider.publication_status}
+                </Text>
                 <Text style={styles.completion}>
                   {copy.profileCompletion.replace('{percent}', String(provider.profile_completion))}
                 </Text>
+              </View>
+            ) : null}
+            {providerProfiles.length > 1 ? (
+              <View style={styles.providerSwitcher}>
+                <Text style={styles.sectionTitle}>{copy.chooseProvider}</Text>
+                {providerProfiles.map((item) => (
+                  <Pressable
+                    key={item.provider_id}
+                    style={[
+                      styles.providerChoice,
+                      item.provider_id === provider?.provider_id && styles.providerChoiceActive,
+                    ]}
+                    onPress={() => void selectProviderProfile(item.provider_id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: item.provider_id === provider?.provider_id }}
+                  >
+                    <Text style={styles.providerChoiceName}>{item.professional_name}</Text>
+                    <Text style={styles.providerChoiceMeta}>
+                      {item.provider_type} · {item.publication_status}
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
             ) : null}
             <View style={styles.metrics}>
@@ -241,9 +315,16 @@ export default function ProviderDashboardScreen() {
               ))}
             </View>
 
-            <Pressable style={styles.primaryButton} onPress={() => open('/provider/requests')}>
-              <Text style={styles.primaryButtonText}>{copy.inbox}</Text>
-            </Pressable>
+            {provider?.verification_status === 'verified' ? (
+              <>
+                <Pressable style={styles.primaryButton} onPress={() => open('/provider/requests')}>
+                  <Text style={styles.primaryButtonText}>{copy.inbox}</Text>
+                </Pressable>
+                <Pressable style={styles.secondaryButton} onPress={() => open('/provider/jobs')}>
+                  <Text style={styles.secondaryButtonText}>{copy.jobs}</Text>
+                </Pressable>
+              </>
+            ) : null}
             <Pressable style={styles.secondaryButton} onPress={() => open('/messages')}>
               <Text style={styles.secondaryButtonText}>
                 {getTranslations(language).messaging.openInbox}
@@ -253,9 +334,6 @@ export default function ProviderDashboardScreen() {
               <Text style={styles.secondaryButtonText}>
                 {getTranslations(language).notificationPreferences.title}
               </Text>
-            </Pressable>
-            <Pressable style={styles.secondaryButton} onPress={() => open('/provider/jobs')}>
-              <Text style={styles.secondaryButtonText}>{copy.jobs}</Text>
             </Pressable>
             <Pressable style={styles.secondaryButton} onPress={() => open('/provider/profile')}>
               <Text style={styles.secondaryButtonText}>
@@ -271,6 +349,25 @@ export default function ProviderDashboardScreen() {
             <Pressable style={styles.secondaryButton} onPress={() => open('/provider/profile')}>
               <Text style={styles.secondaryButtonText}>{copy.manageAvailability}</Text>
             </Pressable>
+            <Pressable style={styles.secondaryButton} onPress={() => open('/provider/storefront')}>
+              <Text style={styles.secondaryButtonText}>
+                {getTranslations(language).providerMarketplace.dashboardStorefront}
+              </Text>
+            </Pressable>
+            {provider?.provider_type === 'business' ? (
+              <Pressable style={styles.secondaryButton} onPress={() => open('/provider/products')}>
+                <Text style={styles.secondaryButtonText}>
+                  {getTranslations(language).providerMarketplace.dashboardProducts}
+                </Text>
+              </Pressable>
+            ) : null}
+            {provider?.provider_type === 'restaurant' ? (
+              <Pressable style={styles.secondaryButton} onPress={() => open('/provider/menu')}>
+                <Text style={styles.secondaryButtonText}>
+                  {getTranslations(language).providerMarketplace.dashboardMenu}
+                </Text>
+              </Pressable>
+            ) : null}
             <Pressable style={styles.secondaryButton} onPress={() => open('/provider/portfolio')}>
               <Text style={styles.secondaryButtonText}>
                 {getTranslations(language).providerPortfolio.title}
@@ -347,6 +444,18 @@ const styles = StyleSheet.create({
   welcomeTitle: { color: '#15251A', fontSize: 18, fontWeight: '900' },
   welcomeStatus: { color: '#16804A', fontSize: 13, fontWeight: '700', marginTop: 8 },
   completion: { color: '#536358', fontSize: 13, marginTop: 7 },
+  providerSwitcher: { marginBottom: 15 },
+  providerChoice: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2EAE3',
+    borderRadius: 12,
+    padding: 13,
+    marginBottom: 8,
+  },
+  providerChoiceActive: { borderColor: '#16804A', backgroundColor: '#EAF6EE' },
+  providerChoiceName: { color: '#15251A', fontSize: 14, fontWeight: '800' },
+  providerChoiceMeta: { color: '#66736A', fontSize: 12, marginTop: 5 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 17 },
   metricCard: {
     width: '48%',

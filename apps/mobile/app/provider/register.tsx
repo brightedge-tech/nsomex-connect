@@ -12,7 +12,9 @@ import { router, Stack, type Href } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 
 export default function ProviderRegistration() {
-  const [providerType, setProviderType] = useState<'individual' | 'business' | 'restaurant' | null>(null);
+  const [providerType, setProviderType] = useState<
+    'individual' | 'business' | 'restaurant' | 'transportation' | null
+  >(null);
 
   const [fullName, setFullName] = useState('');
   const [businessName, setBusinessName] = useState('');
@@ -24,11 +26,20 @@ export default function ProviderRegistration() {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!active || !user) return;
       const metadata = user.user_metadata ?? {};
       const selectedType = metadata.provider_type;
-      if (selectedType === 'restaurant' || selectedType === 'business' || selectedType === 'individual') setProviderType(selectedType);
+      if (
+        selectedType === 'restaurant' ||
+        selectedType === 'business' ||
+        selectedType === 'individual' ||
+        selectedType === 'transportation'
+      ) {
+        setProviderType(selectedType);
+      }
       const first = typeof metadata.first_name === 'string' ? metadata.first_name : '';
       const last = typeof metadata.last_name === 'string' ? metadata.last_name : '';
       if (first || last) setFullName([first, last].filter(Boolean).join(' '));
@@ -43,18 +54,26 @@ export default function ProviderRegistration() {
           supabase.from('cities').select('name').eq('id', cityId).maybeSingle(),
         ]);
         if (!active) return;
-        const quarter = typeof metadata.neighborhood_name === 'string' ? metadata.neighborhood_name : '';
-        setLocation([quarter, ci.data?.name, re.data?.name, co.data?.name].filter(Boolean).join(', '));
+        const quarter =
+          typeof metadata.neighborhood_name === 'string' ? metadata.neighborhood_name : '';
+        setLocation(
+          [quarter, ci.data?.name, re.data?.name, co.data?.name].filter(Boolean).join(', '),
+        );
       }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function submitRegistration() {
     if (submitting) return;
 
     if (!providerType) {
-      Alert.alert('Choose account type', 'Select restaurant or business.');
+      Alert.alert(
+        'Choose account type',
+        'Select service provider, business, restaurant or transport.',
+      );
       return;
     }
 
@@ -97,11 +116,19 @@ export default function ProviderRegistration() {
       if (existingApplicationError) throw existingApplicationError;
 
       if (existingApplication) {
-        router.replace({
-          pathname: '/provider/verification/[id]',
-          params: { id: existingApplication.id },
-        } as unknown as Href);
-        return;
+        const { data: configuredProvider, error: configuredProviderError } = await supabase
+          .from('provider_profiles')
+          .select('id')
+          .eq('application_id', existingApplication.id)
+          .maybeSingle();
+        if (configuredProviderError) throw configuredProviderError;
+        if (!configuredProvider) {
+          router.replace({
+            pathname: '/provider/verification/[id]',
+            params: { id: existingApplication.id },
+          } as unknown as Href);
+          return;
+        }
       }
 
       const { data: application, error: applicationError } = await supabase
@@ -171,6 +198,24 @@ export default function ProviderRegistration() {
         </Text>
       </Pressable>
 
+      <Pressable
+        style={[styles.option, providerType === 'individual' && styles.selected]}
+        onPress={() => setProviderType('individual')}
+      >
+        <Text style={styles.optionTitle}>Service provider</Text>
+        <Text style={styles.description}>Offer professional or local services to customers.</Text>
+      </Pressable>
+
+      <Pressable
+        style={[styles.option, providerType === 'transportation' && styles.selected]}
+        onPress={() => setProviderType('transportation')}
+      >
+        <Text style={styles.optionTitle}>Transportation and logistics</Text>
+        <Text style={styles.description}>
+          Provide taxi, motorcycle taxi, delivery, cargo or logistics services.
+        </Text>
+      </Pressable>
+
       <Text style={styles.heading}>Your information</Text>
 
       <Text style={styles.label}>Contact person&apos;s full name *</Text>
@@ -183,10 +228,22 @@ export default function ProviderRegistration() {
 
       {providerType !== 'individual' && (
         <>
-          <Text style={styles.label}>{providerType === 'restaurant' ? 'Restaurant name *' : 'Business name *'}</Text>
+          <Text style={styles.label}>
+            {providerType === 'restaurant'
+              ? 'Restaurant name *'
+              : providerType === 'transportation'
+                ? 'Business or transport name *'
+                : 'Business name *'}
+          </Text>
           <TextInput
             style={styles.input}
-            placeholder={providerType === 'restaurant' ? 'Restaurant or café name' : 'Registered business name'}
+            placeholder={
+              providerType === 'restaurant'
+                ? 'Restaurant or café name'
+                : providerType === 'transportation'
+                  ? 'Transport or logistics business name'
+                  : 'Registered business name'
+            }
             value={businessName}
             onChangeText={setBusinessName}
           />
@@ -210,10 +267,18 @@ export default function ProviderRegistration() {
         onChangeText={setLocation}
       />
 
-      <Text style={styles.label}>{providerType === 'restaurant' ? 'Cuisine / service type *' : 'Business category / profession *'}</Text>
+      <Text style={styles.label}>
+        {providerType === 'restaurant'
+          ? 'Cuisine / service type *'
+          : 'Business category / profession *'}
+      </Text>
       <TextInput
         style={styles.input}
-        placeholder={providerType === 'restaurant' ? 'Example: Local cuisine, café, catering' : 'Example: Retail, IT services, construction'}
+        placeholder={
+          providerType === 'restaurant'
+            ? 'Example: Local cuisine, café, catering'
+            : 'Example: Retail, IT services, construction'
+        }
         value={profession}
         onChangeText={setProfession}
       />

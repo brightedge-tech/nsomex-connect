@@ -9,12 +9,13 @@ import {
   Text,
   View,
 } from 'react-native';
-import { router, Stack, type Href } from 'expo-router';
+import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getTranslations } from '../../lib/translations';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 
 type Option = { id: string; name: string };
+type ProviderApplication = { id: string; provider_type: string };
 type Profession = Option;
 type Service = Option & { profession_id: string };
 type ServiceArea = { city_id: string; name: string };
@@ -73,6 +74,10 @@ function ChoiceList({
 }
 
 export default function ProviderSetupScreen() {
+  const params = useLocalSearchParams<{ applicationId?: string | string[] }>();
+  const requestedApplicationId = Array.isArray(params.applicationId)
+    ? params.applicationId[0]
+    : params.applicationId;
   const [language, setLanguage] = usePersistentLanguage();
   const copy = getTranslations(language).providerSetup;
   const [professions, setProfessions] = useState<Profession[]>([]);
@@ -86,6 +91,7 @@ export default function ProviderSetupScreen() {
   const [selectedRegion, setSelectedRegion] = useState<Option | null>(null);
   const [selectedCity, setSelectedCity] = useState<Option | null>(null);
   const [selectedAreas, setSelectedAreas] = useState<ServiceArea[]>([]);
+  const [application, setApplication] = useState<ProviderApplication | null>(null);
   const [expanded, setExpanded] = useState<'country' | 'region' | 'city' | null>(null);
   const [loadingLocation, setLoadingLocation] = useState<'regions' | 'cities' | null>(null);
   const [loading, setLoading] = useState(true);
@@ -99,15 +105,23 @@ export default function ProviderSetupScreen() {
     if (userError) throw userError;
     if (!userResult.user) throw new Error(copy.signInRequired);
 
-    const [applicationResult, professionResult, serviceResult, countryResult] = await Promise.all([
+    const [
+      profileResult,
+      applicationResult,
+      providerResult,
+      professionResult,
+      serviceResult,
+      countryResult,
+    ] = await Promise.all([
+      supabase.from('profiles').select('id').eq('user_id', userResult.user.id).single(),
       supabase
         .from('provider_applications')
-        .select('id')
+        .select('id, provider_type')
         .eq('user_id', userResult.user.id)
-        .eq('verification_status', 'approved')
+        .in('verification_status', ['pending', 'approved'])
         .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .limit(20),
+      supabase.from('provider_profiles').select('application_id').not('application_id', 'is', null),
       supabase
         .from('professions')
         .select('id, name')
@@ -123,20 +137,36 @@ export default function ProviderSetupScreen() {
       supabase.from('countries').select('id, name').eq('is_active', true).order('name').limit(500),
     ]);
 
+    if (profileResult.error) throw profileResult.error;
     if (applicationResult.error) throw applicationResult.error;
+    if (providerResult.error) throw providerResult.error;
     if (professionResult.error) throw professionResult.error;
     if (serviceResult.error) throw serviceResult.error;
     if (countryResult.error) throw countryResult.error;
-    if (!applicationResult.data) throw new Error(copy.approvedRequired);
+    const linkedApplications = new Set(
+      (providerResult.data ?? [])
+        .map((item) => item.application_id)
+        .filter((id): id is string => typeof id === 'string'),
+    );
+    const availableApplications = (applicationResult.data ?? []).filter(
+      (item) => !linkedApplications.has(item.id),
+    );
+    const selectedApplication = availableApplications[0];
+    if (!selectedApplication) throw new Error(copy.approvedRequired);
+    if (requestedApplicationId && selectedApplication.id !== requestedApplicationId) {
+      throw new Error(copy.approvedRequired);
+    }
 
     return {
+      application: selectedApplication,
       professions: (professionResult.data ?? []) as Profession[],
       services: (serviceResult.data ?? []) as Service[],
       countries: (countryResult.data ?? []) as Option[],
     };
-  }, [copy.approvedRequired, copy.signInRequired]);
+  }, [copy.approvedRequired, copy.signInRequired, requestedApplicationId]);
 
   const applySetup = useCallback((data: Awaited<ReturnType<typeof loadSetup>>) => {
+    setApplication(data.application);
     setProfessions(data.professions);
     setServices(data.services);
     setCountries(data.countries);
@@ -258,22 +288,23 @@ export default function ProviderSetupScreen() {
 
   async function submitSetup() {
     setError('');
-    if (!selectedProfessionIds.length) {
+    const serviceSetupRequired = application?.provider_type === 'individual';
+    if (serviceSetupRequired && !selectedProfessionIds.length) {
       setError(copy.chooseProfession);
       return;
     }
-    if (!selectedServiceIds.length) {
+    if (serviceSetupRequired && !selectedServiceIds.length) {
       setError(copy.chooseServices);
       return;
     }
-    if (!selectedAreas.length) {
+    if (serviceSetupRequired && !selectedAreas.length) {
       setError(copy.chooseLocation);
       return;
     }
 
     setSaving(true);
     try {
-      const { error: rpcError } = await supabase.rpc('provider_complete_setup', {
+      const { data: providerId, error: rpcError } = await supabase.rpc('provider_complete_setup', {
         p_profession_ids: selectedProfessionIds,
         p_service_ids: selectedServiceIds,
         p_service_areas: selectedAreas.map((area) => ({
@@ -282,7 +313,11 @@ export default function ProviderSetupScreen() {
         })),
       });
       if (rpcError) throw rpcError;
-      router.replace('/provider/dashboard' as Href);
+      if (typeof providerId !== 'string') throw new Error(copy.error);
+      router.replace({
+        pathname: '/provider/dashboard',
+        params: { providerId },
+      } as Href);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : copy.error);
     } finally {
@@ -321,6 +356,9 @@ export default function ProviderSetupScreen() {
         <Text style={styles.brand}>NSOMEX CONNECT</Text>
         <Text style={styles.title}>{copy.title}</Text>
         <Text style={styles.subtitle}>{copy.subtitle}</Text>
+        {application && application.provider_type !== 'individual' ? (
+          <Text style={styles.muted}>{copy.optionalServiceSetup}</Text>
+        ) : null}
 
         {loading ? (
           <View style={styles.center}>

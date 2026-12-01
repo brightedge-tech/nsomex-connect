@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { supabase } from '../../../lib/supabase';
 import { getTranslations, type Language } from '../../../lib/translations';
@@ -8,7 +8,7 @@ import { getTranslations, type Language } from '../../../lib/translations';
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ACCEPTED_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const;
 
-type ProviderType = 'individual' | 'business';
+type ProviderType = 'individual' | 'business' | 'restaurant' | 'transportation';
 type DocumentType =
   'national_id' | 'passport' | 'professional_certificate' | 'business_registration' | 'other';
 
@@ -83,6 +83,7 @@ export default function ProviderVerificationScreen() {
   const [language, setLanguage] = useState<Language>('en');
   const copy = getTranslations(language).providerVerification;
   const [application, setApplication] = useState<Application | null>(null);
+  const [canConfigureStorefront, setCanConfigureStorefront] = useState(false);
   const [savedDocuments, setSavedDocuments] = useState<SavedDocument[]>([]);
   const [providerNotification, setProviderNotification] = useState<ProviderNotification | null>(
     null,
@@ -134,19 +135,31 @@ export default function ProviderVerificationScreen() {
           );
         }
         if (
-          applicationData.provider_type !== 'individual' &&
-          applicationData.provider_type !== 'business'
+          !['individual', 'business', 'restaurant', 'transportation'].includes(
+            applicationData.provider_type,
+          )
         ) {
           throw new Error('This application has an unsupported provider type.');
         }
 
-        const { data: documentData, error: documentsError } = await supabase
-          .from('provider_application_documents')
-          .select('document_type, document_name')
-          .eq('application_id', applicationData.id)
-          .eq('user_id', user.id);
+        const [
+          { data: documentData, error: documentsError },
+          { data: configuredProvider, error: providerError },
+        ] = await Promise.all([
+          supabase
+            .from('provider_application_documents')
+            .select('document_type, document_name')
+            .eq('application_id', applicationData.id)
+            .eq('user_id', user.id),
+          supabase
+            .from('provider_profiles')
+            .select('id')
+            .eq('application_id', applicationData.id)
+            .maybeSingle(),
+        ]);
 
         if (documentsError) throw documentsError;
+        if (providerError) throw providerError;
         const { data: notificationData, error: notificationError } = await supabase
           .from('notifications')
           .select('title, message, created_at')
@@ -162,6 +175,10 @@ export default function ProviderVerificationScreen() {
         if (!active) return;
 
         setApplication(applicationData);
+        setCanConfigureStorefront(
+          !configuredProvider &&
+            ['pending', 'approved'].includes(applicationData.verification_status),
+        );
         setProviderNotification(notificationData);
         setSavedDocuments(
           (documentData ?? []).map((document) => ({
@@ -472,6 +489,20 @@ export default function ProviderVerificationScreen() {
             )}
           </Text>
         </View>
+      ) : null}
+
+      {canConfigureStorefront ? (
+        <Pressable
+          style={styles.primaryButton}
+          onPress={() =>
+            router.push({
+              pathname: '/provider/setup',
+              params: { applicationId },
+            } as Href)
+          }
+        >
+          <Text style={styles.buttonText}>Set up your storefront</Text>
+        </Pressable>
       ) : null}
 
       <Text style={styles.heading}>Required documents</Text>

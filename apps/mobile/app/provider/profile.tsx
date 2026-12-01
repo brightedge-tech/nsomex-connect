@@ -12,6 +12,7 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { resolveActiveProviderProfileId } from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
 import { getLocalDateString } from '../../lib/dateTime';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
@@ -44,7 +45,13 @@ const allowedImages = ['image/jpeg', 'image/png', 'image/webp'] as const;
 const maxImageSize = 10 * 1024 * 1024;
 
 export default function ProviderProfileScreen() {
-  const params = useLocalSearchParams<{ language?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    language?: string | string[];
+    providerId?: string | string[];
+  }>();
+  const requestedProviderId = Array.isArray(params.providerId)
+    ? params.providerId[0]
+    : params.providerId;
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).providerProfile;
   const [provider, setProvider] = useState<ProviderProfile | null>(null);
@@ -86,17 +93,16 @@ export default function ProviderProfileScreen() {
         .single();
       if (profileError) throw profileError;
 
+      const activeProviderId = await resolveActiveProviderProfileId(requestedProviderId);
       const { data: providerData, error: providerError } = await supabase
         .from('provider_profiles')
         .select(
           'id, profile_id, professional_name, description, years_experience, verification_status, availability_status',
         )
-        .eq('profile_id', profileData.id)
-        .maybeSingle();
+        .eq('id', activeProviderId)
+        .single();
       if (providerError) throw providerError;
-      if (!providerData || providerData.verification_status !== 'verified') {
-        throw new Error(copy.verifiedRequired);
-      }
+      if (!providerData) throw new Error(copy.signInRequired);
 
       const [hoursResult, exceptionsResult] = await Promise.all([
         supabase
@@ -130,7 +136,7 @@ export default function ProviderProfileScreen() {
     } finally {
       setLoading(false);
     }
-  }, [copy.error, copy.signInRequired, copy.verifiedRequired]);
+  }, [copy.error, copy.signInRequired, requestedProviderId]);
 
   useFocusEffect(
     useCallback(() => {

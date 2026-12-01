@@ -26,6 +26,8 @@ type Provider = {
   availability_status: 'available' | 'unavailable' | 'busy';
   profession_names: string[];
   service_area_labels: string[];
+  provider_type: 'business' | 'restaurant' | 'service_provider' | 'transportation';
+  category_name: string | null;
 };
 
 type Profession = {
@@ -35,8 +37,6 @@ type Profession = {
   category_id: string;
   category_slug?: string | null;
 };
-
-type ProfessionRow = Profession & { service_categories?: { slug: string } | null };
 
 type SectionKey = 'services' | 'businesses' | 'restaurants' | 'transport';
 
@@ -57,11 +57,6 @@ const POPULAR_PROFESSION_SLUGS = [
   'carpenter',
   'cleaner',
 ];
-const RESTAURANT_PROFESSION_SLUGS = ['caterer'];
-const RESTAURANT_CATEGORY_SLUGS = ['events'];
-const TRANSPORT_CATEGORY_SLUGS = ['transportation', 'delivery', 'automotive'];
-const TRANSPORT_PROFESSION_SLUGS = ['driver', 'taxi-driver', 'delivery-provider', 'mechanic'];
-
 type RPCParams = {
   p_search: string | null;
   p_profession_id: string | null;
@@ -73,6 +68,8 @@ type RPCParams = {
   p_before_created_at: string | null;
   p_before_id: string | null;
   p_page_size: number;
+  p_provider_type: string | null;
+  p_category_id: string | null;
 };
 
 function emptyParams(overrides: Partial<RPCParams> = {}): RPCParams {
@@ -87,6 +84,8 @@ function emptyParams(overrides: Partial<RPCParams> = {}): RPCParams {
     p_before_created_at: null,
     p_before_id: null,
     p_page_size: 20,
+    p_provider_type: null,
+    p_category_id: null,
     ...overrides,
   };
 }
@@ -101,7 +100,6 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-
 function ProviderCard({
   provider,
   language,
@@ -113,6 +111,7 @@ function ProviderCard({
 }) {
   const copy = getTranslations(language).dashboard;
   const professions = provider.profession_names.slice(0, 2).join(', ');
+  const providerCategory = provider.category_name ?? '';
   const areas = provider.service_area_labels.slice(0, 2).join(' • ');
   return (
     <Pressable
@@ -154,9 +153,9 @@ function ProviderCard({
                   : copy.unavailable}
             </Text>
           </View>
-          {professions ? (
+          {professions || providerCategory ? (
             <Text style={styles.providerMeta} numberOfLines={2}>
-              {professions}
+              {professions || providerCategory}
             </Text>
           ) : null}
           {areas ? (
@@ -223,11 +222,7 @@ function HorizontalProviders({
     >
       {providers.map((provider) => (
         <View key={provider.provider_id} style={styles.horizontalCard}>
-          <ProviderCard
-            provider={provider}
-            language={language}
-            onPress={() => onOpen(provider)}
-          />
+          <ProviderCard provider={provider} language={language} onPress={() => onOpen(provider)} />
         </View>
       ))}
     </ScrollView>
@@ -272,18 +267,26 @@ export default function MarketplaceDashboardScreen() {
           supabase
             .from('service_categories')
             .select('id, slug')
+            .eq('marketplace_type', 'service_provider')
             .eq('is_active', true)
             .limit(500),
           supabase
             .from('professions')
-            .select('id, name, slug, category_id, service_categories(slug)')
+            .select('id, name, slug, category_id')
             .eq('is_active', true)
             .order('name')
             .limit(1000),
-          supabase.rpc('search_public_providers_with_status', emptyParams({ p_page_size: 20 })),
           supabase.rpc(
-            'search_public_providers_with_status',
-            emptyParams({ p_available_only: true, p_page_size: 20 }),
+            'search_marketplace_providers',
+            emptyParams({ p_provider_type: 'business', p_page_size: 20 }),
+          ),
+          supabase.rpc(
+            'search_marketplace_providers',
+            emptyParams({
+              p_provider_type: 'service_provider',
+              p_available_only: true,
+              p_page_size: 20,
+            }),
           ),
         ]);
       if (profileResult.error) throw profileResult.error;
@@ -304,14 +307,13 @@ export default function MarketplaceDashboardScreen() {
       const categoryIds = new Set(
         ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
       );
-      const activeProfessions = ((professionResult.data ?? []) as unknown as ProfessionRow[])
+      const activeProfessions = ((professionResult.data ?? []) as Profession[])
         .filter((profession) => categoryIds.has(profession.category_id))
         .map((profession) => ({
           id: profession.id,
           name: profession.name,
           slug: profession.slug,
           category_id: profession.category_id,
-          category_slug: profession.service_categories?.slug ?? null,
         }));
       setProfessions(activeProfessions);
       setPopularProfessions(
@@ -319,9 +321,7 @@ export default function MarketplaceDashboardScreen() {
           .filter((profession) => POPULAR_PROFESSION_SLUGS.includes(profession.slug))
           .slice(0, 6),
       );
-      const visibleProviders = ((providerResult.data ?? []) as Provider[]).filter(
-        (provider) => provider.profession_names.length > 0,
-      );
+      const visibleProviders = (providerResult.data ?? []) as Provider[];
       const visibleAvailable = ((availableResult.data ?? []) as Provider[]).filter(
         (provider) => provider.profession_names.length > 0,
       );
@@ -334,66 +334,25 @@ export default function MarketplaceDashboardScreen() {
     }
   }, [copy.loadError]);
 
-
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const restaurantProfessionIds = professions
-          .filter(
-            (profession) =>
-              RESTAURANT_PROFESSION_SLUGS.includes(profession.slug) ||
-              (profession.category_slug
-                ? RESTAURANT_CATEGORY_SLUGS.includes(profession.category_slug)
-                : false),
-          )
-          .map((profession) => profession.id);
-        const transportProfessionIds = professions
-          .filter(
-            (profession) =>
-              TRANSPORT_PROFESSION_SLUGS.includes(profession.slug) ||
-              (profession.category_slug
-                ? TRANSPORT_CATEGORY_SLUGS.includes(profession.category_slug)
-                : false),
-          )
-          .map((profession) => profession.id);
         const [restaurantResult, transportResult] = await Promise.all([
-          restaurantProfessionIds.length
-            ? Promise.all(
-                restaurantProfessionIds.map((professionId) =>
-                  supabase.rpc(
-                    'search_public_providers_with_status',
-                    emptyParams({ p_profession_id: professionId, p_page_size: 20 }),
-                  ),
-                ),
-              )
-            : Promise.resolve([]),
-          transportProfessionIds.length
-            ? Promise.all(
-                transportProfessionIds.map((professionId) =>
-                  supabase.rpc(
-                    'search_public_providers_with_status',
-                    emptyParams({ p_profession_id: professionId, p_page_size: 20 }),
-                  ),
-                ),
-              )
-            : Promise.resolve([]),
+          supabase.rpc(
+            'search_marketplace_providers',
+            emptyParams({ p_provider_type: 'restaurant', p_page_size: 20 }),
+          ),
+          supabase.rpc(
+            'search_marketplace_providers',
+            emptyParams({ p_provider_type: 'transportation', p_page_size: 20 }),
+          ),
         ]);
         if (!active) return;
-        const mergeProviders = (results: typeof restaurantResult) => {
-          const seen = new Map<string, Provider>();
-          for (const result of results) {
-            if (result.error) throw result.error;
-            for (const provider of (result.data ?? []) as Provider[]) {
-              if (provider.profession_names.length > 0 && !seen.has(provider.provider_id)) {
-                seen.set(provider.provider_id, provider);
-              }
-            }
-          }
-          return [...seen.values()].slice(0, 10);
-        };
-        setRestaurantProviders(mergeProviders(restaurantResult));
-        setTransportProviders(mergeProviders(transportResult));
+        if (restaurantResult.error) throw restaurantResult.error;
+        if (transportResult.error) throw transportResult.error;
+        setRestaurantProviders((restaurantResult.data ?? []) as Provider[]);
+        setTransportProviders((transportResult.data ?? []) as Provider[]);
       } catch (reason) {
         if (active) setError(errorMessage(reason, copy.loadError));
       }
@@ -401,7 +360,7 @@ export default function MarketplaceDashboardScreen() {
     return () => {
       active = false;
     };
-  }, [copy.loadError, professions]);
+  }, [copy.loadError]);
 
   useFocusEffect(
     useCallback(() => {
@@ -423,13 +382,15 @@ export default function MarketplaceDashboardScreen() {
       void (async () => {
         try {
           const { data, error: searchError } = await supabase.rpc(
-            'search_public_providers_with_status',
+            'search_marketplace_providers',
             emptyParams({ p_search: query, p_page_size: 10 }),
           );
           if (searchError) throw searchError;
           setSearchResults(
             ((data ?? []) as Provider[]).filter(
-              (provider) => provider.profession_names.length > 0,
+              (provider) =>
+                provider.provider_type !== 'service_provider' ||
+                provider.profession_names.length > 0,
             ),
           );
         } catch (reason) {
@@ -452,13 +413,14 @@ export default function MarketplaceDashboardScreen() {
     router.push({ pathname: '/providers/[id]', params: { id: providerId, language } } as Href);
   }
 
-  function openProviders(search?: string, professionId?: string) {
+  function openProviders(search?: string, professionId?: string, providerType?: string) {
     router.push({
       pathname: '/providers',
       params: {
         language,
         ...(search ? { search } : {}),
         ...(professionId ? { professionId } : {}),
+        ...(providerType ? { providerType } : {}),
       },
     } as Href);
   }
@@ -475,29 +437,16 @@ export default function MarketplaceDashboardScreen() {
   }
 
   function openSection(section: SectionKey) {
-    if (section === 'restaurants') {
-      const caterer = professions.find((profession) =>
-        RESTAURANT_PROFESSION_SLUGS.includes(profession.slug),
-      );
-      if (caterer) {
-        openProviders(undefined, caterer.id);
-        return;
-      }
-    }
-    if (section === 'transport') {
-      const driver = professions.find((profession) =>
-        TRANSPORT_PROFESSION_SLUGS.includes(profession.slug),
-      );
-      if (driver) {
-        openProviders(undefined, driver.id);
-        return;
-      }
-    }
-    openProviders();
+    const providerTypeBySection: Record<SectionKey, string> = {
+      services: 'service_provider',
+      businesses: 'business',
+      restaurants: 'restaurant',
+      transport: 'transportation',
+    };
+    openProviders(undefined, undefined, providerTypeBySection[section]);
   }
 
   const searchActive = searchQuery.trim().length >= 2;
-
 
   return (
     <View style={styles.container}>
@@ -525,9 +474,7 @@ export default function MarketplaceDashboardScreen() {
             accessibilityRole="button"
             accessibilityLabel={copy.profile}
           >
-            <Text style={styles.profileInitial}>
-              {(welcomeName?.[0] ?? 'N').toUpperCase()}
-            </Text>
+            <Text style={styles.profileInitial}>{(welcomeName?.[0] ?? 'N').toUpperCase()}</Text>
           </Pressable>
         </View>
       </View>
@@ -671,9 +618,7 @@ export default function MarketplaceDashboardScreen() {
               language={language}
               onOpen={(provider) => openProvider(provider.provider_id)}
             />
-            {!availableProviders.length ? (
-              <EmptyState title={copy.noNearbyProfessionals} />
-            ) : null}
+            {!availableProviders.length ? <EmptyState title={copy.noNearbyProfessionals} /> : null}
 
             <SectionHeader
               title={copy.featuredBusinesses}
@@ -709,9 +654,7 @@ export default function MarketplaceDashboardScreen() {
               language={language}
               onOpen={(provider) => openProvider(provider.provider_id)}
             />
-            {!transportProviders.length ? (
-              <EmptyState title={copy.noTransportProviders} />
-            ) : null}
+            {!transportProviders.length ? <EmptyState title={copy.noTransportProviders} /> : null}
           </>
         )}
       </ScrollView>
@@ -934,6 +877,3 @@ const styles = StyleSheet.create({
   navLabel: { color: '#66736A', fontSize: 10, fontWeight: '700', marginTop: 1 },
   navLabelActive: { color: '#16804A' },
 });
-
-
-

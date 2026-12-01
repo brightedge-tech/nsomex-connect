@@ -32,6 +32,9 @@ type Provider = {
   profession_names: string[];
   service_area_labels: string[];
   created_at: string;
+  verification_status: string;
+  provider_type: 'business' | 'restaurant' | 'service_provider' | 'transportation';
+  category_name: string | null;
 };
 type ProviderListingRow = {
   id: string;
@@ -102,6 +105,7 @@ export default function ProviderDiscoveryScreen() {
     professionId?: string | string[];
     serviceId?: string | string[];
     search?: string | string[];
+    providerType?: string | string[];
   }>();
   const initialCategory = Array.isArray(params.categoryId)
     ? params.categoryId[0]
@@ -111,6 +115,14 @@ export default function ProviderDiscoveryScreen() {
     : params.professionId;
   const initialService = Array.isArray(params.serviceId) ? params.serviceId[0] : params.serviceId;
   const initialSearch = Array.isArray(params.search) ? params.search[0] : params.search;
+  const providerTypeParam = Array.isArray(params.providerType)
+    ? params.providerType[0]
+    : params.providerType;
+  const providerType = ['business', 'restaurant', 'service_provider', 'transportation'].includes(
+    providerTypeParam ?? '',
+  )
+    ? providerTypeParam
+    : null;
   const languageParam = Array.isArray(params.language) ? params.language[0] : params.language;
   const [language, setLanguage] = useState<Language>(resolveLanguage(languageParam));
   const copy = getTranslations(language).providerDiscovery;
@@ -160,6 +172,7 @@ export default function ProviderDiscoveryScreen() {
         supabase
           .from('service_categories')
           .select('id, name')
+          .eq('marketplace_type', 'service_provider')
           .eq('is_active', true)
           .order('name')
           .limit(500),
@@ -227,7 +240,7 @@ export default function ProviderDiscoveryScreen() {
       }
 
       try {
-        const { data, error: rpcError } = await supabase.rpc('search_public_providers', {
+        const { data, error: rpcError } = await supabase.rpc('search_marketplace_providers', {
           p_search: search.trim() || null,
           p_profession_id: professionId || null,
           p_country_id: country?.id ?? null,
@@ -238,6 +251,8 @@ export default function ProviderDiscoveryScreen() {
           p_before_created_at: before?.createdAt ?? null,
           p_before_id: before?.id ?? null,
           p_page_size: pageSize + 1,
+          p_provider_type: providerType,
+          p_category_id: categoryId || null,
         });
         if (rpcError) throw rpcError;
 
@@ -267,7 +282,10 @@ export default function ProviderDiscoveryScreen() {
           });
         }
 
-        const visible = pageProviders.filter((provider) => offersByProvider[provider.provider_id]);
+        const visible = pageProviders.filter(
+          (provider) =>
+            provider.provider_type !== 'service_provider' || offersByProvider[provider.provider_id],
+        );
         setProviders((current) => (append ? [...current, ...visible] : visible));
         setProviderOffers((current) =>
           append ? { ...current, ...offersByProvider } : offersByProvider,
@@ -284,7 +302,18 @@ export default function ProviderDiscoveryScreen() {
         setLoadingMore(false);
       }
     },
-    [availableOnly, city, copy.loadError, country, professionId, region, search, serviceId],
+    [
+      availableOnly,
+      categoryId,
+      city,
+      copy.loadError,
+      country,
+      professionId,
+      providerType,
+      region,
+      search,
+      serviceId,
+    ],
   );
 
   useFocusEffect(
@@ -479,41 +508,49 @@ export default function ProviderDiscoveryScreen() {
               returnKeyType="search"
               maxLength={200}
             />
-            <ChoiceField
-              label={copy.category}
-              value={categories.find((item) => item.id === categoryId)?.name ?? ''}
-              placeholder={copy.anyCategory}
-              options={categories}
-              expanded={expandedPicker === 'category'}
-              allLabel={copy.anyCategory}
-              onToggle={() => setExpandedPicker(expandedPicker === 'category' ? null : 'category')}
-              onSelect={chooseCategory}
-            />
-            {categoryId && !professionId && !serviceId ? (
-              <Text style={styles.loadingHint}>{copy.categoryNeedsProfession}</Text>
+            {!providerType || providerType === 'service_provider' ? (
+              <>
+                <ChoiceField
+                  label={copy.category}
+                  value={categories.find((item) => item.id === categoryId)?.name ?? ''}
+                  placeholder={copy.anyCategory}
+                  options={categories}
+                  expanded={expandedPicker === 'category'}
+                  allLabel={copy.anyCategory}
+                  onToggle={() =>
+                    setExpandedPicker(expandedPicker === 'category' ? null : 'category')
+                  }
+                  onSelect={chooseCategory}
+                />
+                {categoryId && !professionId && !serviceId ? (
+                  <Text style={styles.loadingHint}>{copy.categoryNeedsProfession}</Text>
+                ) : null}
+                <ChoiceField
+                  label={copy.profession}
+                  value={professions.find((item) => item.id === professionId)?.name ?? ''}
+                  placeholder={copy.anyProfession}
+                  options={filteredProfessions}
+                  expanded={expandedPicker === 'profession'}
+                  allLabel={copy.anyProfession}
+                  onToggle={() =>
+                    setExpandedPicker(expandedPicker === 'profession' ? null : 'profession')
+                  }
+                  onSelect={chooseProfession}
+                />
+                <ChoiceField
+                  label={copy.service}
+                  value={filteredServices.find((item) => item.id === serviceId)?.name ?? ''}
+                  placeholder={copy.anyService}
+                  options={filteredServices}
+                  expanded={expandedPicker === 'service'}
+                  allLabel={copy.anyService}
+                  onToggle={() =>
+                    setExpandedPicker(expandedPicker === 'service' ? null : 'service')
+                  }
+                  onSelect={chooseService}
+                />
+              </>
             ) : null}
-            <ChoiceField
-              label={copy.profession}
-              value={professions.find((item) => item.id === professionId)?.name ?? ''}
-              placeholder={copy.anyProfession}
-              options={filteredProfessions}
-              expanded={expandedPicker === 'profession'}
-              allLabel={copy.anyProfession}
-              onToggle={() =>
-                setExpandedPicker(expandedPicker === 'profession' ? null : 'profession')
-              }
-              onSelect={chooseProfession}
-            />
-            <ChoiceField
-              label={copy.service}
-              value={filteredServices.find((item) => item.id === serviceId)?.name ?? ''}
-              placeholder={copy.anyService}
-              options={filteredServices}
-              expanded={expandedPicker === 'service'}
-              allLabel={copy.anyService}
-              onToggle={() => setExpandedPicker(expandedPicker === 'service' ? null : 'service')}
-              onSelect={chooseService}
-            />
             <ChoiceField
               label={copy.country}
               value={country?.name ?? ''}
@@ -551,20 +588,21 @@ export default function ProviderDiscoveryScreen() {
                 setExpandedPicker(null);
               }}
             />
-            <Pressable
-              style={styles.availableToggle}
-              onPress={() => setAvailableOnly((current) => !current)}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: availableOnly }}
-            >
-              <Text style={[styles.checkbox, availableOnly && styles.checkboxChecked]}>
-                {availableOnly ? '✓' : ''}
-              </Text>
-              <Text style={styles.toggleText}>{copy.availableOnly}</Text>
-            </Pressable>
+            {!providerType || providerType === 'service_provider' ? (
+              <Pressable
+                style={styles.availableToggle}
+                onPress={() => setAvailableOnly((current) => !current)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: availableOnly }}
+              >
+                <Text style={[styles.checkbox, availableOnly && styles.checkboxChecked]}>
+                  {availableOnly ? '✓' : ''}
+                </Text>
+                <Text style={styles.toggleText}>{copy.availableOnly}</Text>
+              </Pressable>
+            ) : null}
             <View style={styles.verifiedNote}>
-              <Text style={styles.verifiedIcon}>✓</Text>
-              <Text style={styles.verifiedText}>{copy.verifiedOnly}</Text>
+              <Text style={styles.verifiedText}>{copy.verificationNote}</Text>
             </View>
             <Pressable
               style={[
@@ -642,12 +680,21 @@ export default function ProviderDiscoveryScreen() {
                   <View style={styles.providerInfo}>
                     <View style={styles.nameRow}>
                       <Text style={styles.providerName}>{provider.professional_name}</Text>
-                      <View style={styles.badge}>
-                        <Text style={styles.badgeText}>✓ {copy.verified}</Text>
-                      </View>
+                      {provider.verification_status === 'verified' ? (
+                        <View style={styles.badge}>
+                          <Text style={styles.badgeText}>✓ {copy.verified}</Text>
+                        </View>
+                      ) : provider.verification_status === 'pending' ||
+                        provider.verification_status === 'under_review' ? (
+                        <View style={styles.pendingBadge}>
+                          <Text style={styles.pendingBadgeText}>{copy.pending}</Text>
+                        </View>
+                      ) : null}
                     </View>
                     <Text style={styles.providerMeta}>
-                      {provider.profession_names.join(' · ') || copy.professional}
+                      {provider.profession_names.join(' · ') ||
+                        provider.category_name ||
+                        copy.providerTypes[provider.provider_type]}
                     </Text>
                     <Text style={styles.providerMeta}>
                       {provider.availability_status === 'available'
@@ -669,34 +716,36 @@ export default function ProviderDiscoveryScreen() {
                   </View>
                   <Text style={styles.arrow}>›</Text>
                 </Pressable>
-                <View style={styles.offers}>
-                  <Text style={styles.offersTitle}>{copy.servicesOffered}</Text>
-                  {(providerOffers[provider.provider_id] ?? []).slice(0, 3).map((offer) => (
-                    <View key={offer.id} style={styles.offerCard}>
-                      {offer.image_path ? (
-                        <Image
-                          source={{
-                            uri: supabase.storage
-                              .from('service-images')
-                              .getPublicUrl(offer.image_path).data.publicUrl,
-                          }}
-                          style={styles.offerImage}
-                        />
-                      ) : null}
-                      <View style={styles.offerInfo}>
-                        <Text style={styles.offerTitle} numberOfLines={2}>
-                          {offer.title}
-                        </Text>
-                        <Pressable
-                          style={styles.offerRequest}
-                          onPress={() => requestOffer(provider, offer)}
-                        >
-                          <Text style={styles.offerRequestText}>{copy.requestService}</Text>
-                        </Pressable>
+                {(providerOffers[provider.provider_id] ?? []).length ? (
+                  <View style={styles.offers}>
+                    <Text style={styles.offersTitle}>{copy.servicesOffered}</Text>
+                    {(providerOffers[provider.provider_id] ?? []).slice(0, 3).map((offer) => (
+                      <View key={offer.id} style={styles.offerCard}>
+                        {offer.image_path ? (
+                          <Image
+                            source={{
+                              uri: supabase.storage
+                                .from('service-images')
+                                .getPublicUrl(offer.image_path).data.publicUrl,
+                            }}
+                            style={styles.offerImage}
+                          />
+                        ) : null}
+                        <View style={styles.offerInfo}>
+                          <Text style={styles.offerTitle} numberOfLines={2}>
+                            {offer.title}
+                          </Text>
+                          <Pressable
+                            style={styles.offerRequest}
+                            onPress={() => requestOffer(provider, offer)}
+                          >
+                            <Text style={styles.offerRequestText}>{copy.requestService}</Text>
+                          </Pressable>
+                        </View>
                       </View>
-                    </View>
-                  ))}
-                </View>
+                    ))}
+                  </View>
+                ) : null}
               </View>
             ))}
             {hasMore ? (
@@ -809,7 +858,6 @@ const styles = StyleSheet.create({
   checkboxChecked: { backgroundColor: '#16804A', overflow: 'hidden' },
   toggleText: { color: '#26362B', fontSize: 13, fontWeight: '700' },
   verifiedNote: { flexDirection: 'row', alignItems: 'center', marginTop: 12 },
-  verifiedIcon: { color: '#16804A', fontWeight: '900', marginRight: 8 },
   verifiedText: { color: '#536358', fontSize: 12 },
   applyButton: {
     minHeight: 44,
@@ -849,6 +897,13 @@ const styles = StyleSheet.create({
   providerName: { color: '#15251A', fontSize: 15, fontWeight: '900', flexShrink: 1 },
   badge: { backgroundColor: '#EAF6EE', borderRadius: 8, paddingVertical: 3, paddingHorizontal: 6 },
   badgeText: { color: '#16804A', fontSize: 9, fontWeight: '900' },
+  pendingBadge: {
+    backgroundColor: '#FFF5DE',
+    borderRadius: 8,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+  },
+  pendingBadgeText: { color: '#956A00', fontSize: 9, fontWeight: '900' },
   providerMeta: { color: '#536358', fontSize: 11, lineHeight: 17, marginTop: 4 },
   providerAreas: { color: '#16804A', fontSize: 11, lineHeight: 16, marginTop: 4 },
   providerDescription: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: 4 },

@@ -19,6 +19,7 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import { supabase } from '../lib/supabase';
 import LocationMapPicker, { type ConfirmedLocation } from '../components/LocationMapPicker';
 import { unregisterCurrentAndroidPushDevice } from '../lib/pushNotifications';
+import { listManagedProviderProfiles, setActiveProviderProfileId } from '../lib/providerProfiles';
 import { sanitizeReturnTo, validatePasswordStrength } from '../lib/auth';
 import {
   getTranslations,
@@ -31,7 +32,11 @@ import {
 type ReferenceOption = { id: string; name: string; iso_alpha_2?: string };
 
 function normalizeLocationName(value: string) {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase();
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLocaleLowerCase();
 }
 type PickerProps = {
   label: string;
@@ -76,7 +81,12 @@ function ReferencePicker({
         </Text>
         <Text style={styles.chevron}>⌄</Text>
       </Pressable>
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={() => setVisible(false)}>
+      <Modal
+        visible={visible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setVisible(false)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
@@ -99,7 +109,9 @@ function ReferencePicker({
                 data={filtered}
                 keyExtractor={(item) => item.id}
                 keyboardShouldPersistTaps="handled"
-                ListEmptyComponent={<Text style={styles.emptyOptions}>No matching locations found.</Text>}
+                ListEmptyComponent={
+                  <Text style={styles.emptyOptions}>No matching locations found.</Text>
+                }
                 renderItem={({ item }) => (
                   <Pressable
                     style={styles.optionRow}
@@ -174,23 +186,26 @@ export default function AccountScreen() {
 
   useEffect(() => {
     let active = true;
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      if (error) {
+    supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          Alert.alert(copy.account.errorTitle, copy.account.accountError);
+          return;
+        }
+        if (data.session && !data.session.user.email_confirmed_at) {
+          setSession(null);
+          void clearUnverifiedSession();
+          return;
+        }
+        setSession(data.session);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error('Unable to restore the authentication session', error);
         Alert.alert(copy.account.errorTitle, copy.account.accountError);
-        return;
-      }
-      if (data.session && !data.session.user.email_confirmed_at) {
-        setSession(null);
-        void clearUnverifiedSession();
-        return;
-      }
-      setSession(data.session);
-    }).catch((error: unknown) => {
-      if (!active) return;
-      console.error('Unable to restore the authentication session', error);
-      Alert.alert(copy.account.errorTitle, copy.account.accountError);
-    });
+      });
     const { data } = supabase.auth.onAuthStateChange((_event, newSession) => {
       if (newSession && !newSession.user.email_confirmed_at) {
         setSession(null);
@@ -221,14 +236,19 @@ export default function AccountScreen() {
       } catch (error) {
         if (active) {
           console.error('Unable to load country reference data', error);
-          Alert.alert(copy.account.errorTitle, 'Location options could not be loaded. Please try again.');
+          Alert.alert(
+            copy.account.errorTitle,
+            'Location options could not be loaded. Please try again.',
+          );
         }
       } finally {
         if (active) setReferenceLoading(false);
       }
     };
     void loadCountries();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [copy.account.errorTitle, mode]);
 
   useEffect(() => {
@@ -252,7 +272,9 @@ export default function AccountScreen() {
       }
     };
     void loadRegions();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [country]);
 
   useEffect(() => {
@@ -277,39 +299,76 @@ export default function AccountScreen() {
       }
     };
     void loadCities();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [country, region]);
 
-  const continueToRoleHome = useCallback(async (userId: string) => {
-    setLoading(true);
-    try {
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles').select('id, role').eq('user_id', userId).maybeSingle();
-      if (profileError) throw profileError;
-      if (profile?.role === 'admin') { router.replace('/admin' as Href); return; }
-      if (role === 'customer') { continueToCustomerDestination(); return; }
-      const { data: application, error } = await supabase
-        .from('provider_applications').select('id, verification_status')
-        .eq('user_id', userId).order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (error) throw error;
-      if (application?.verification_status === 'approved' && profile) {
-        const { data: provider, error: providerError } = await supabase
-          .from('provider_profiles').select('id, verification_status')
-          .eq('profile_id', profile.id).maybeSingle();
-        if (providerError) throw providerError;
-        router.replace(provider?.verification_status === 'verified'
-          ? ('/provider/dashboard' as Href) : ('/provider/setup' as Href));
-        return;
+  const continueToRoleHome = useCallback(
+    async (userId: string) => {
+      setLoading(true);
+      try {
+        const { data: profile, error: profileError } = await supabase
+          .from('profiles')
+          .select('id, role')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (profileError) throw profileError;
+        if (profile?.role === 'admin') {
+          router.replace('/admin' as Href);
+          return;
+        }
+        if (role === 'customer') {
+          continueToCustomerDestination();
+          return;
+        }
+        const { data: application, error } = await supabase
+          .from('provider_applications')
+          .select('id, verification_status')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        const providers = await listManagedProviderProfiles();
+        const configuredApplication = providers.find(
+          (provider) => provider.application_id === application?.id,
+        );
+        if (configuredApplication) {
+          await setActiveProviderProfileId(configuredApplication.provider_id);
+          router.replace({
+            pathname: '/provider/dashboard',
+            params: { providerId: configuredApplication.provider_id },
+          } as Href);
+          return;
+        }
+        if (application) {
+          router.replace({
+            pathname: '/provider/verification/[id]',
+            params: { id: application.id },
+          } as unknown as Href);
+        } else if (providers.length) {
+          await setActiveProviderProfileId(providers[0].provider_id);
+          router.replace({
+            pathname: '/provider/dashboard',
+            params: { providerId: providers[0].provider_id },
+          } as Href);
+        } else {
+          router.replace('/provider/register');
+        }
+      } catch {
+        Alert.alert(copy.account.errorTitle, copy.account.applicationLookupError);
+      } finally {
+        setLoading(false);
       }
-      if (application) {
-        router.replace({ pathname: '/provider/verification/[id]', params: { id: application.id } } as unknown as Href);
-      } else {
-        router.replace('/provider/register');
-      }
-    } catch {
-      Alert.alert(copy.account.errorTitle, copy.account.applicationLookupError);
-    } finally { setLoading(false); }
-  }, [copy.account.applicationLookupError, copy.account.errorTitle, continueToCustomerDestination, role]);
+    },
+    [
+      copy.account.applicationLookupError,
+      copy.account.errorTitle,
+      continueToCustomerDestination,
+      role,
+    ],
+  );
 
   useEffect(() => {
     if (params.continue !== 'true' || !session || loading || autoContinueStarted.current) return;
@@ -324,12 +383,18 @@ export default function AccountScreen() {
     if (!address) return;
     if (address.neighborhood) setNeighborhood(address.neighborhood);
 
-    const countryMatch = countries.find((item) =>
-      (address.countryCode && item.iso_alpha_2?.toUpperCase() === address.countryCode.toUpperCase()) ||
-      (address.country && normalizeLocationName(item.name) === normalizeLocationName(address.country)),
+    const countryMatch = countries.find(
+      (item) =>
+        (address.countryCode &&
+          item.iso_alpha_2?.toUpperCase() === address.countryCode.toUpperCase()) ||
+        (address.country &&
+          normalizeLocationName(item.name) === normalizeLocationName(address.country)),
     );
     if (!countryMatch) {
-      Alert.alert(copy.account.errorTitle, 'Your coordinates were captured, but the country could not be matched. Please select your country manually.');
+      Alert.alert(
+        copy.account.errorTitle,
+        'Your coordinates were captured, but the country could not be matched. Please select your country manually.',
+      );
       return;
     }
 
@@ -339,42 +404,65 @@ export default function AccountScreen() {
     setCities([]);
     setCity(null);
     const { data: regionOptions, error: regionError } = await supabase
-      .from('regions').select('id, name').eq('country_id', countryMatch.id)
-      .eq('is_active', true).order('name');
+      .from('regions')
+      .select('id, name')
+      .eq('country_id', countryMatch.id)
+      .eq('is_active', true)
+      .order('name');
     if (regionError) throw regionError;
     const availableRegions = (regionOptions ?? []) as ReferenceOption[];
     setRegions(availableRegions);
-    const regionMatch = availableRegions.find((item) =>
-      normalizeLocationName(item.name) === normalizeLocationName(address.region),
+    const regionMatch = availableRegions.find(
+      (item) => normalizeLocationName(item.name) === normalizeLocationName(address.region),
     );
     if (!regionMatch) {
-      Alert.alert(copy.account.errorTitle, 'Your country was identified. Please choose the region and city from the lists.');
+      Alert.alert(
+        copy.account.errorTitle,
+        'Your country was identified. Please choose the region and city from the lists.',
+      );
       return;
     }
 
     setRegion(regionMatch);
     const { data: cityOptions, error: cityError } = await supabase
-      .from('cities').select('id, name').eq('country_id', countryMatch.id)
-      .eq('region_id', regionMatch.id).eq('is_active', true).order('name');
+      .from('cities')
+      .select('id, name')
+      .eq('country_id', countryMatch.id)
+      .eq('region_id', regionMatch.id)
+      .eq('is_active', true)
+      .order('name');
     if (cityError) throw cityError;
     const availableCities = (cityOptions ?? []) as ReferenceOption[];
     setCities(availableCities);
-    const cityMatch = availableCities.find((item) =>
-      normalizeLocationName(item.name) === normalizeLocationName(address.city),
+    const cityMatch = availableCities.find(
+      (item) => normalizeLocationName(item.name) === normalizeLocationName(address.city),
     );
     if (cityMatch) setCity(cityMatch);
-    else Alert.alert(copy.account.errorTitle, 'Your country and region were identified. Please choose your city from the list.');
+    else
+      Alert.alert(
+        copy.account.errorTitle,
+        'Your country and region were identified. Please choose your city from the list.',
+      );
   }
 
   function validBirthDate() {
-    const d = Number(day), m = Number(month), y = Number(year);
+    const d = Number(day),
+      m = Number(month),
+      y = Number(year);
     if (!/^\d{1,2}$/.test(day) || !/^\d{1,2}$/.test(month) || !/^\d{4}$/.test(year)) return null;
     const date = new Date(Date.UTC(y, m - 1, d));
     const today = new Date();
-    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
-    if (date >= new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()))) return null;
-    const age = today.getFullYear() - y - ((today.getMonth() < m - 1 || (today.getMonth() === m - 1 && today.getDate() < d)) ? 1 : 0);
-    return age >= 18 ? `${y.toString().padStart(4, '0')}-${m.toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}` : null;
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d)
+      return null;
+    if (date >= new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())))
+      return null;
+    const age =
+      today.getFullYear() -
+      y -
+      (today.getMonth() < m - 1 || (today.getMonth() === m - 1 && today.getDate() < d) ? 1 : 0);
+    return age >= 18
+      ? `${y.toString().padStart(4, '0')}-${m.toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`
+      : null;
   }
 
   async function handleSubmit() {
@@ -385,16 +473,25 @@ export default function AccountScreen() {
         return;
       }
       if (!country || !region || !city) {
-        Alert.alert(copy.account.errorTitle, 'Select your country, region and city to help customers find nearby services.');
+        Alert.alert(
+          copy.account.errorTitle,
+          'Select your country, region and city to help customers find nearby services.',
+        );
         return;
       }
       if (!validBirthDate()) {
-        Alert.alert(copy.account.errorTitle, 'Enter a valid date of birth. You must be at least 18 years old.');
+        Alert.alert(
+          copy.account.errorTitle,
+          'Enter a valid date of birth. You must be at least 18 years old.',
+        );
         return;
       }
       const parsedPhone = parsePhoneNumberFromString(phone.trim(), country.iso_alpha_2 as never);
       if (!parsedPhone?.isValid()) {
-        Alert.alert(copy.account.errorTitle, 'Enter a valid phone number for the selected country.');
+        Alert.alert(
+          copy.account.errorTitle,
+          'Enter a valid phone number for the selected country.',
+        );
         return;
       }
       if (password !== confirmPassword) {
@@ -423,7 +520,10 @@ export default function AccountScreen() {
       if (mode === 'signup') {
         const cleanFirst = firstName.trim().replace(/\s+/g, ' ');
         const cleanLast = lastName.trim().replace(/\s+/g, ' ');
-        const normalizedPhone = parsePhoneNumberFromString(phone.trim(), country!.iso_alpha_2 as never)!.number;
+        const normalizedPhone = parsePhoneNumberFromString(
+          phone.trim(),
+          country!.iso_alpha_2 as never,
+        )!.number;
         const birthDate = validBirthDate()!;
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
@@ -454,7 +554,10 @@ export default function AccountScreen() {
           setMode('login');
         }
       } else {
-        const { data, error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
         if (error) throw error;
         if (!data.session?.user.email_confirmed_at) {
           await clearUnverifiedSession();
@@ -465,41 +568,73 @@ export default function AccountScreen() {
     } catch (error) {
       console.error('Unable to authenticate with email and password', error);
       const message = error instanceof Error ? error.message : '';
-      Alert.alert(copy.account.errorTitle,
+      Alert.alert(
+        copy.account.errorTitle,
         /already registered|already exists|user already/i.test(message)
           ? 'An account already exists with this email. Sign in or use password recovery.'
           : /password/i.test(message)
             ? message
-            : copy.account.accountError);
-    } finally { setLoading(false); }
+            : copy.account.accountError,
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleLogout() {
     setLoading(true);
     let pushUnregisterFailed = false;
     try {
-      try { await unregisterCurrentAndroidPushDevice(); }
-      catch (error) { pushUnregisterFailed = true; console.error('Unable to unregister Android push device during sign-out', error); }
+      try {
+        await unregisterCurrentAndroidPushDevice();
+      } catch (error) {
+        pushUnregisterFailed = true;
+        console.error('Unable to unregister Android push device during sign-out', error);
+      }
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       setSession(null);
       router.replace({ pathname: '/account', params: { role, mode: 'login', language } } as Href);
-      Alert.alert(copy.account.signOut, pushUnregisterFailed ? copy.account.signOutDeviceError : copy.account.signedOut);
-    } catch { Alert.alert(copy.account.signOutErrorTitle, copy.account.signOutError); }
-    finally { setLoading(false); }
+      Alert.alert(
+        copy.account.signOut,
+        pushUnregisterFailed ? copy.account.signOutDeviceError : copy.account.signedOut,
+      );
+    } catch {
+      Alert.alert(copy.account.signOutErrorTitle, copy.account.signOutError);
+    } finally {
+      setLoading(false);
+    }
   }
 
   const isSignup = mode === 'signup';
   return (
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Stack.Screen options={{ title: copy.account[role] }} />
         <View style={styles.topRow}>
-          <Pressable onPress={() => router.back()} accessibilityRole="button"><Text style={styles.back}>‹ {copy.back}</Text></Pressable>
+          <Pressable onPress={() => router.back()} accessibilityRole="button">
+            <Text style={styles.back}>‹ {copy.back}</Text>
+          </Pressable>
           <View style={styles.languageOptions}>
             {(['en', 'fr'] as const).map((option) => (
-              <Pressable key={option} style={[styles.languageOption, language === option && styles.languageOptionActive]} onPress={() => setLanguage(option)} accessibilityRole="button" accessibilityState={{ selected: language === option }}>
-                <Text style={[styles.languageOptionText, language === option && styles.languageOptionTextActive]}>{option === 'en' ? copy.english : copy.french}</Text>
+              <Pressable
+                key={option}
+                style={[styles.languageOption, language === option && styles.languageOptionActive]}
+                onPress={() => setLanguage(option)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: language === option }}
+              >
+                <Text
+                  style={[
+                    styles.languageOptionText,
+                    language === option && styles.languageOptionTextActive,
+                  ]}
+                >
+                  {option === 'en' ? copy.english : copy.french}
+                </Text>
               </Pressable>
             ))}
           </View>
@@ -509,17 +644,42 @@ export default function AccountScreen() {
           <View style={styles.card}>
             <Text style={styles.title}>{copy.account.signedInTitle}</Text>
             <Text style={styles.subtitle}>{copy.account[role]}</Text>
-            <Text style={styles.email}>{session.user.phone || session.user.email || copy.account.phone}</Text>
-            <Pressable style={styles.primaryButton} onPress={() => void continueToRoleHome(session.user.id)} disabled={loading}>
-              {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>{copy.account.continue}</Text>}
+            <Text style={styles.email}>
+              {session.user.phone || session.user.email || copy.account.phone}
+            </Text>
+            <Pressable
+              style={styles.primaryButton}
+              onPress={() => void continueToRoleHome(session.user.id)}
+              disabled={loading}
+            >
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.primaryButtonText}>{copy.account.continue}</Text>
+              )}
             </Pressable>
-            <Pressable style={styles.secondaryButton} onPress={() => void handleLogout()} disabled={loading}><Text style={styles.secondaryButtonText}>{copy.account.signOut}</Text></Pressable>
+            <Pressable
+              style={styles.secondaryButton}
+              onPress={() => void handleLogout()}
+              disabled={loading}
+            >
+              <Text style={styles.secondaryButtonText}>{copy.account.signOut}</Text>
+            </Pressable>
           </View>
         ) : (
           <View style={styles.card}>
-            <View style={styles.rolePill}><Text style={styles.rolePillText}>{copy.account[role]}</Text></View>
-            <Text style={styles.title}>{isSignup ? copy.account.createTitle : copy.account.loginTitle}</Text>
-            <Text style={styles.subtitle}>{(isSignup ? copy.account.createSubtitle : copy.account.loginSubtitle).replace('{role}', copy.account[role])}</Text>
+            <View style={styles.rolePill}>
+              <Text style={styles.rolePillText}>{copy.account[role]}</Text>
+            </View>
+            <Text style={styles.title}>
+              {isSignup ? copy.account.createTitle : copy.account.loginTitle}
+            </Text>
+            <Text style={styles.subtitle}>
+              {(isSignup ? copy.account.createSubtitle : copy.account.loginSubtitle).replace(
+                '{role}',
+                copy.account[role],
+              )}
+            </Text>
 
             {isSignup ? (
               <>
@@ -528,9 +688,26 @@ export default function AccountScreen() {
                     <Text style={styles.sectionTitle}>What type of provider are you?</Text>
                     <View style={styles.typeRow}>
                       {(['restaurant', 'business'] as const).map((type) => (
-                        <Pressable key={type} style={[styles.typeCard, providerType === type && styles.typeCardActive]} onPress={() => setProviderType(type)} accessibilityRole="button" accessibilityState={{ selected: providerType === type }}>
-                          <Text style={[styles.typeTitle, providerType === type && styles.typeTitleActive]}>{type === 'restaurant' ? 'Restaurant' : 'Business'}</Text>
-                          <Text style={styles.typeDescription}>{type === 'restaurant' ? 'Restaurant, café or food service' : 'Company, shop or professional business'}</Text>
+                        <Pressable
+                          key={type}
+                          style={[styles.typeCard, providerType === type && styles.typeCardActive]}
+                          onPress={() => setProviderType(type)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: providerType === type }}
+                        >
+                          <Text
+                            style={[
+                              styles.typeTitle,
+                              providerType === type && styles.typeTitleActive,
+                            ]}
+                          >
+                            {type === 'restaurant' ? 'Restaurant' : 'Business'}
+                          </Text>
+                          <Text style={styles.typeDescription}>
+                            {type === 'restaurant'
+                              ? 'Restaurant, café or food service'
+                              : 'Company, shop or professional business'}
+                          </Text>
                         </Pressable>
                       ))}
                     </View>
@@ -540,51 +717,219 @@ export default function AccountScreen() {
                 <View style={styles.nameRow}>
                   <View style={styles.nameColumn}>
                     <Text style={styles.fieldLabel}>First name</Text>
-                    <TextInput style={styles.input} placeholder="First name" value={firstName} onChangeText={setFirstName} autoCapitalize="words" autoComplete="given-name" maxLength={80} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="First name"
+                      value={firstName}
+                      onChangeText={setFirstName}
+                      autoCapitalize="words"
+                      autoComplete="given-name"
+                      maxLength={80}
+                    />
                   </View>
                   <View style={styles.nameColumn}>
                     <Text style={styles.fieldLabel}>Last name</Text>
-                    <TextInput style={styles.input} placeholder="Last name" value={lastName} onChangeText={setLastName} autoCapitalize="words" autoComplete="family-name" maxLength={80} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Last name"
+                      value={lastName}
+                      onChangeText={setLastName}
+                      autoCapitalize="words"
+                      autoComplete="family-name"
+                      maxLength={80}
+                    />
                   </View>
                 </View>
                 <Text style={styles.fieldLabel}>Email address</Text>
-                <TextInput style={styles.input} placeholder={copy.account.email} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={320} />
+                <TextInput
+                  style={styles.input}
+                  placeholder={copy.account.email}
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="email"
+                  maxLength={320}
+                />
                 <Text style={styles.fieldLabel}>Mobile number</Text>
-                <TextInput style={styles.input} placeholder="Phone number with country code" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" maxLength={25} />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Phone number with country code"
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
+                  autoComplete="tel"
+                  maxLength={25}
+                />
                 <Text style={styles.fieldLabel}>Date of birth</Text>
                 <View style={styles.dateRow}>
-                  <TextInput style={[styles.input, styles.dateInput]} placeholder="DD" value={day} onChangeText={setDay} keyboardType="number-pad" maxLength={2} />
-                  <TextInput style={[styles.input, styles.dateInput]} placeholder="MM" value={month} onChangeText={setMonth} keyboardType="number-pad" maxLength={2} />
-                  <TextInput style={[styles.input, styles.yearInput]} placeholder="YYYY" value={year} onChangeText={setYear} keyboardType="number-pad" maxLength={4} />
+                  <TextInput
+                    style={[styles.input, styles.dateInput]}
+                    placeholder="DD"
+                    value={day}
+                    onChangeText={setDay}
+                    keyboardType="number-pad"
+                    maxLength={2}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.dateInput]}
+                    placeholder="MM"
+                    value={month}
+                    onChangeText={setMonth}
+                    keyboardType="number-pad"
+                    maxLength={2}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.yearInput]}
+                    placeholder="YYYY"
+                    value={year}
+                    onChangeText={setYear}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                  />
                 </View>
-                <Text style={styles.sectionTitle}>{language === 'fr' ? 'Votre localisation' : 'Your location'}</Text>
-                <Text style={styles.helper}>{language === 'fr' ? 'Utilisez le GPS ou déplacez le repère pour définir votre position. Vous pouvez aussi choisir les zones manuellement.' : 'Use GPS or move the map pin to set your location. You can also choose the areas manually below.'}</Text>
-                <LocationMapPicker language={language} onLocationConfirmed={handleLocationConfirmed} />
-                <ReferencePicker label={language === 'fr' ? 'Pays' : 'Country'} placeholder={language === 'fr' ? 'Choisir le pays' : 'Choose country'} value={country?.name ?? ''} options={countries} loading={referenceLoading && !countries.length} onSelect={(item) => { setCountry(item); setRegions([]); setRegion(null); setCities([]); setCity(null); }} />
-                <ReferencePicker label={language === 'fr' ? 'Région / État' : 'Region / State'} placeholder={language === 'fr' ? 'Choisir la région' : 'Choose region'} value={region?.name ?? ''} options={regions} disabled={!country} loading={referenceLoading && !!country && !regions.length} onSelect={(item) => { setRegion(item); setCities([]); setCity(null); }} />
-                <ReferencePicker label={language === 'fr' ? 'Ville' : 'City / Town'} placeholder={language === 'fr' ? 'Choisir la ville' : 'Choose city'} value={city?.name ?? ''} options={cities} disabled={!region} loading={referenceLoading && !!region && !cities.length} onSelect={setCity} />
-                <Text style={styles.fieldLabel}>{language === 'fr' ? 'Quartier' : 'Quarter / Neighbourhood'}</Text>
-                <TextInput style={styles.input} placeholder={language === 'fr' ? 'Saisissez votre quartier' : 'Enter your quarter or neighbourhood'} value={neighborhood} onChangeText={setNeighborhood} autoCapitalize="words" maxLength={120} />
+                <Text style={styles.sectionTitle}>
+                  {language === 'fr' ? 'Votre localisation' : 'Your location'}
+                </Text>
+                <Text style={styles.helper}>
+                  {language === 'fr'
+                    ? 'Utilisez le GPS ou déplacez le repère pour définir votre position. Vous pouvez aussi choisir les zones manuellement.'
+                    : 'Use GPS or move the map pin to set your location. You can also choose the areas manually below.'}
+                </Text>
+                <LocationMapPicker
+                  language={language}
+                  onLocationConfirmed={handleLocationConfirmed}
+                />
+                <ReferencePicker
+                  label={language === 'fr' ? 'Pays' : 'Country'}
+                  placeholder={language === 'fr' ? 'Choisir le pays' : 'Choose country'}
+                  value={country?.name ?? ''}
+                  options={countries}
+                  loading={referenceLoading && !countries.length}
+                  onSelect={(item) => {
+                    setCountry(item);
+                    setRegions([]);
+                    setRegion(null);
+                    setCities([]);
+                    setCity(null);
+                  }}
+                />
+                <ReferencePicker
+                  label={language === 'fr' ? 'Région / État' : 'Region / State'}
+                  placeholder={language === 'fr' ? 'Choisir la région' : 'Choose region'}
+                  value={region?.name ?? ''}
+                  options={regions}
+                  disabled={!country}
+                  loading={referenceLoading && !!country && !regions.length}
+                  onSelect={(item) => {
+                    setRegion(item);
+                    setCities([]);
+                    setCity(null);
+                  }}
+                />
+                <ReferencePicker
+                  label={language === 'fr' ? 'Ville' : 'City / Town'}
+                  placeholder={language === 'fr' ? 'Choisir la ville' : 'Choose city'}
+                  value={city?.name ?? ''}
+                  options={cities}
+                  disabled={!region}
+                  loading={referenceLoading && !!region && !cities.length}
+                  onSelect={setCity}
+                />
+                <Text style={styles.fieldLabel}>
+                  {language === 'fr' ? 'Quartier' : 'Quarter / Neighbourhood'}
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder={
+                    language === 'fr'
+                      ? 'Saisissez votre quartier'
+                      : 'Enter your quarter or neighbourhood'
+                  }
+                  value={neighborhood}
+                  onChangeText={setNeighborhood}
+                  autoCapitalize="words"
+                  maxLength={120}
+                />
                 <Text style={styles.sectionTitle}>Secure your account</Text>
                 <Text style={styles.fieldLabel}>Password</Text>
-                <TextInput style={styles.input} placeholder={copy.account.password} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" textContentType="newPassword" />
+                <TextInput
+                  style={styles.input}
+                  placeholder={copy.account.password}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                />
                 <Text style={styles.fieldLabel}>Confirm password</Text>
-                <TextInput style={styles.input} placeholder="Enter your password again" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" textContentType="newPassword" />
-                <Text style={styles.helper}>By creating an account, you confirm that you are at least 18 years old.</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter your password again"
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                />
+                <Text style={styles.helper}>
+                  By creating an account, you confirm that you are at least 18 years old.
+                </Text>
               </>
             ) : (
               <>
                 <Text style={styles.fieldLabel}>Email address</Text>
-                <TextInput style={styles.input} placeholder={copy.account.email} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={320} />
+                <TextInput
+                  style={styles.input}
+                  placeholder={copy.account.email}
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="email"
+                  maxLength={320}
+                />
                 <Text style={styles.fieldLabel}>Password</Text>
-                <TextInput style={styles.input} placeholder={copy.account.password} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" textContentType="password" />
+                <TextInput
+                  style={styles.input}
+                  placeholder={copy.account.password}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="current-password"
+                  textContentType="password"
+                />
               </>
             )}
-            <Pressable style={[styles.primaryButton, loading && styles.disabled]} onPress={() => void handleSubmit()} disabled={loading}>
-              {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>{isSignup ? copy.account.createAccount : copy.account.signIn}</Text>}
+            <Pressable
+              style={[styles.primaryButton, loading && styles.disabled]}
+              onPress={() => void handleSubmit()}
+              disabled={loading}
+            >
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.primaryButtonText}>
+                  {isSignup ? copy.account.createAccount : copy.account.signIn}
+                </Text>
+              )}
             </Pressable>
-            <Pressable style={styles.switchButton} onPress={() => setMode(isSignup ? 'login' : 'signup')} disabled={loading}>
-              <Text style={styles.switchText}>{isSignup ? copy.account.alreadyHaveAccount : copy.account.needAccount}</Text>
+            <Pressable
+              style={styles.switchButton}
+              onPress={() => setMode(isSignup ? 'login' : 'signup')}
+              disabled={loading}
+            >
+              <Text style={styles.switchText}>
+                {isSignup ? copy.account.alreadyHaveAccount : copy.account.needAccount}
+              </Text>
             </Pressable>
           </View>
         )}
@@ -596,22 +941,69 @@ export default function AccountScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F8F5' },
   content: { flexGrow: 1, padding: 22, paddingTop: 28, paddingBottom: 40 },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 34 },
+  topRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 34,
+  },
   back: { color: '#16804A', fontSize: 15, fontWeight: '700' },
   languageOptions: { flexDirection: 'row', gap: 5 },
-  languageOption: { borderWidth: 1, borderColor: '#DDE6DE', borderRadius: 16, paddingVertical: 5, paddingHorizontal: 10, backgroundColor: '#FFFFFF' },
+  languageOption: {
+    borderWidth: 1,
+    borderColor: '#DDE6DE',
+    borderRadius: 16,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    backgroundColor: '#FFFFFF',
+  },
   languageOptionActive: { backgroundColor: '#EAF6EE', borderColor: '#16804A' },
   languageOptionText: { color: '#66736A', fontSize: 12, fontWeight: '700' },
   languageOptionTextActive: { color: '#16804A' },
-  brand: { color: '#16804A', fontSize: 19, fontWeight: '900', letterSpacing: 1.3, marginBottom: 26 },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 22, borderWidth: 1, borderColor: '#E2EAE3' },
-  rolePill: { alignSelf: 'flex-start', backgroundColor: '#EAF6EE', paddingHorizontal: 11, paddingVertical: 6, borderRadius: 20, marginBottom: 13 },
+  brand: {
+    color: '#16804A',
+    fontSize: 19,
+    fontWeight: '900',
+    letterSpacing: 1.3,
+    marginBottom: 26,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: '#E2EAE3',
+  },
+  rolePill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#EAF6EE',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 20,
+    marginBottom: 13,
+  },
   rolePillText: { color: '#16804A', fontSize: 12, fontWeight: '800' },
   title: { color: '#15251A', fontSize: 24, fontWeight: '900' },
   subtitle: { color: '#66736A', fontSize: 14, lineHeight: 21, marginTop: 8 },
-  sectionTitle: { color: '#15251A', fontSize: 16, fontWeight: '900', marginTop: 24, marginBottom: 10 },
+  sectionTitle: {
+    color: '#15251A',
+    fontSize: 16,
+    fontWeight: '900',
+    marginTop: 24,
+    marginBottom: 10,
+  },
   fieldLabel: { color: '#263B2D', fontSize: 13, fontWeight: '700', marginTop: 15, marginBottom: 7 },
-  input: { backgroundColor: '#F8FAF8', borderWidth: 1, borderColor: '#DDE6DE', borderRadius: 11, paddingHorizontal: 14, minHeight: 51, marginTop: 5, color: '#15251A', justifyContent: 'center' },
+  input: {
+    backgroundColor: '#F8FAF8',
+    borderWidth: 1,
+    borderColor: '#DDE6DE',
+    borderRadius: 11,
+    paddingHorizontal: 14,
+    minHeight: 51,
+    marginTop: 5,
+    color: '#15251A',
+    justifyContent: 'center',
+  },
   nameRow: { flexDirection: 'row', gap: 10 },
   nameColumn: { flex: 1, minWidth: 0 },
   dateRow: { flexDirection: 'row', gap: 10 },
@@ -624,25 +1016,67 @@ const styles = StyleSheet.create({
   chevron: { color: '#16804A', fontSize: 20, fontWeight: '800' },
   disabled: { opacity: 0.55 },
   typeRow: { flexDirection: 'row', gap: 10 },
-  typeCard: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: '#DDE6DE', borderRadius: 12, padding: 12, backgroundColor: '#F8FAF8' },
+  typeCard: {
+    flex: 1,
+    minWidth: 0,
+    borderWidth: 1,
+    borderColor: '#DDE6DE',
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: '#F8FAF8',
+  },
   typeCardActive: { borderColor: '#16804A', backgroundColor: '#EAF6EE' },
   typeTitle: { color: '#263B2D', fontSize: 14, fontWeight: '900' },
   typeTitleActive: { color: '#16804A' },
   typeDescription: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: 5 },
-  primaryButton: { backgroundColor: '#16804A', borderRadius: 11, minHeight: 51, alignItems: 'center', justifyContent: 'center', marginTop: 22 },
+  primaryButton: {
+    backgroundColor: '#16804A',
+    borderRadius: 11,
+    minHeight: 51,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 22,
+  },
   primaryButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
-  secondaryButton: { borderColor: '#16804A', borderWidth: 1, borderRadius: 11, minHeight: 49, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
+  secondaryButton: {
+    borderColor: '#16804A',
+    borderWidth: 1,
+    borderRadius: 11,
+    minHeight: 49,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+  },
   secondaryButtonText: { color: '#16804A', fontSize: 14, fontWeight: '800' },
   switchButton: { alignItems: 'center', marginTop: 20 },
   switchText: { color: '#16804A', fontSize: 13, fontWeight: '700' },
   email: { color: '#526258', fontSize: 14, marginTop: 18 },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(10,20,12,0.45)' },
-  modalCard: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, maxHeight: '82%', minHeight: '55%' },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 20,
+    maxHeight: '82%',
+    minHeight: '55%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
   modalTitle: { color: '#15251A', fontSize: 18, fontWeight: '900' },
   modalClose: { color: '#16804A', fontSize: 14, fontWeight: '800' },
   modalLoader: { marginTop: 30 },
-  optionRow: { minHeight: 50, borderBottomWidth: 1, borderBottomColor: '#EEF2EE', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  optionRow: {
+    minHeight: 50,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF2EE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   optionText: { color: '#263B2D', fontSize: 15 },
   selectedMark: { color: '#16804A', fontWeight: '900' },
   emptyOptions: { color: '#718078', paddingVertical: 24, textAlign: 'center' },

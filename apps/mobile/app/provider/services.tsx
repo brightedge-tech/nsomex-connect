@@ -14,6 +14,7 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { resolveActiveProviderProfileId } from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 
@@ -54,7 +55,13 @@ const allowedImages = ['image/jpeg', 'image/png', 'image/webp'] as const;
 const maxImageSize = 20 * 1024 * 1024;
 
 export default function ProviderServicesScreen() {
-  const params = useLocalSearchParams<{ language?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    language?: string | string[];
+    providerId?: string | string[];
+  }>();
+  const requestedProviderId = Array.isArray(params.providerId)
+    ? params.providerId[0]
+    : params.providerId;
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).providerServices;
   const [provider, setProvider] = useState<ProviderIdentity | null>(null);
@@ -76,28 +83,19 @@ export default function ProviderServicesScreen() {
       if (userError) throw userError;
       if (!userResult.user) throw new Error(copy.signInRequired);
 
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('user_id', userResult.user.id)
-        .single();
-      if (profileError) throw profileError;
-
+      const activeProviderId = await resolveActiveProviderProfileId(requestedProviderId);
       const { data: providerData, error: providerError } = await supabase
         .from('provider_profiles')
         .select('id, verification_status')
-        .eq('profile_id', profile.id)
-        .maybeSingle();
+        .eq('id', activeProviderId)
+        .single();
       if (providerError) throw providerError;
-      if (!providerData || providerData.verification_status !== 'verified') {
-        throw new Error(copy.signInRequired);
-      }
+      if (!providerData) throw new Error(copy.signInRequired);
 
       const { data: professions, error: professionError } = await supabase
         .from('provider_professions')
         .select('profession_id')
-        .eq('provider_id', providerData.id)
-        .eq('verification_status', 'verified');
+        .eq('provider_id', providerData.id);
       if (professionError) throw professionError;
 
       const professionIds = (professions ?? []).map((item) => item.profession_id);
@@ -167,7 +165,7 @@ export default function ProviderServicesScreen() {
     } finally {
       setLoading(false);
     }
-  }, [copy.error, copy.signInRequired]);
+  }, [copy.error, copy.signInRequired, requestedProviderId]);
 
   useFocusEffect(
     useCallback(() => {

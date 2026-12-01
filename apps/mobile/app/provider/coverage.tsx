@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { resolveActiveProviderProfileId } from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 
@@ -11,7 +12,13 @@ type ProviderIdentity = { id: string; verification_status: string };
 type AreaRow = { id: string; city_id: string; region_id: string; country_id: string };
 
 export default function ProviderCoverageScreen() {
-  const params = useLocalSearchParams<{ language?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    language?: string | string[];
+    providerId?: string | string[];
+  }>();
+  const requestedProviderId = Array.isArray(params.providerId)
+    ? params.providerId[0]
+    : params.providerId;
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).providerCoverage;
   const [provider, setProvider] = useState<ProviderIdentity | null>(null);
@@ -36,21 +43,14 @@ export default function ProviderCoverageScreen() {
       const { data: userResult, error: userError } = await supabase.auth.getUser();
       if (userError) throw userError;
       if (!userResult.user) throw new Error(copy.signInRequired);
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('user_id', userResult.user.id)
-        .single();
-      if (profileError) throw profileError;
+      const activeProviderId = await resolveActiveProviderProfileId(requestedProviderId);
       const { data: providerData, error: providerError } = await supabase
         .from('provider_profiles')
         .select('id, verification_status')
-        .eq('profile_id', profile.id)
-        .maybeSingle();
+        .eq('id', activeProviderId)
+        .single();
       if (providerError) throw providerError;
-      if (!providerData || providerData.verification_status !== 'verified') {
-        throw new Error(copy.signInRequired);
-      }
+      if (!providerData) throw new Error(copy.signInRequired);
 
       const [countryResult, areaResult] = await Promise.all([
         supabase
@@ -113,7 +113,7 @@ export default function ProviderCoverageScreen() {
     } finally {
       setLoading(false);
     }
-  }, [copy.error, copy.signInRequired]);
+  }, [copy.error, copy.signInRequired, requestedProviderId]);
 
   useFocusEffect(
     useCallback(() => {

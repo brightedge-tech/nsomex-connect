@@ -12,7 +12,9 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { resolveActiveProviderProfileId } from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
+import { uploadImageWithProgress } from '../../lib/storageUpload';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 
 type PortfolioItem = {
@@ -29,7 +31,13 @@ const allowedImages = ['image/jpeg', 'image/png', 'image/webp'] as const;
 const maxImageSize = 10 * 1024 * 1024;
 
 export default function ProviderPortfolioScreen() {
-  const params = useLocalSearchParams<{ language?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    language?: string | string[];
+    providerId?: string | string[];
+  }>();
+  const requestedProviderId = Array.isArray(params.providerId)
+    ? params.providerId[0]
+    : params.providerId;
   const languageParam = Array.isArray(params.language) ? params.language[0] : params.language;
   const [language, setLanguage] = usePersistentLanguage(languageParam);
   const copy = getTranslations(language).providerPortfolio;
@@ -39,6 +47,7 @@ export default function ProviderPortfolioScreen() {
   const [caption, setCaption] = useState('');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -47,26 +56,14 @@ export default function ProviderPortfolioScreen() {
     setLoading(true);
     setError('');
     try {
-      const { data: userResult, error: userError } = await supabase.auth.getUser();
-      if (userError) throw userError;
-      if (!userResult.user) throw new Error(copy.signInRequired);
-
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('user_id', userResult.user.id)
-        .single();
-      if (profileError) throw profileError;
-
+      const activeProviderId = await resolveActiveProviderProfileId(requestedProviderId);
       const { data: providerData, error: providerError } = await supabase
         .from('provider_profiles')
         .select('id, verification_status')
-        .eq('profile_id', profile.id)
-        .maybeSingle();
+        .eq('id', activeProviderId)
+        .single();
       if (providerError) throw providerError;
-      if (!providerData || providerData.verification_status !== 'verified') {
-        throw new Error(copy.verifiedRequired);
-      }
+      if (!providerData) throw new Error(copy.signInRequired);
 
       const { data, error: queryError } = await supabase
         .from('provider_portfolio_items')
@@ -100,7 +97,7 @@ export default function ProviderPortfolioScreen() {
     } finally {
       setLoading(false);
     }
-  }, [copy.error, copy.signInRequired, copy.verifiedRequired]);
+  }, [copy.error, copy.signInRequired, requestedProviderId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -135,16 +132,11 @@ export default function ProviderPortfolioScreen() {
   async function uploadImage() {
     if (!provider || !pickedImage || uploading) return;
     setUploading(true);
+    setUploadProgress(0);
     setError('');
     setNotice('');
     let uploadedPath: string | null = null;
     try {
-      const response = await fetch(pickedImage.uri);
-      if (!response.ok) throw new Error(copy.imageError);
-      const fileData = await response.arrayBuffer();
-      if (fileData.byteLength === 0 || fileData.byteLength > maxImageSize) {
-        throw new Error(copy.imageError);
-      }
       const extension =
         pickedImage.mimeType === 'image/png'
           ? 'png'
@@ -156,13 +148,13 @@ export default function ProviderPortfolioScreen() {
         .slice(2)}.${extension}`;
       uploadedPath = `${provider.id}/${uniqueName}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from('provider-portfolio')
-        .upload(uploadedPath, fileData, {
-          contentType: pickedImage.mimeType ?? undefined,
-          upsert: false,
-        });
-      if (uploadError) throw uploadError;
+      await uploadImageWithProgress(
+        'provider-portfolio',
+        uploadedPath,
+        pickedImage,
+        setUploadProgress,
+        maxImageSize,
+      );
 
       const { error: metadataError } = await supabase.from('provider_portfolio_items').insert({
         provider_id: provider.id,
@@ -192,6 +184,7 @@ export default function ProviderPortfolioScreen() {
       setError(reason instanceof Error ? reason.message : copy.error);
     } finally {
       setUploading(false);
+      setUploadProgress(0);
     }
   }
 
@@ -251,7 +244,7 @@ export default function ProviderPortfolioScreen() {
           </View>
         ) : !provider ? (
           <View style={styles.card}>
-            <Text style={styles.errorText}>{error || copy.verifiedRequired}</Text>
+            <Text style={styles.errorText}>{error || copy.error}</Text>
             <Pressable style={styles.secondaryButton} onPress={() => void loadPortfolio()}>
               <Text style={styles.secondaryButtonText}>{copy.retry}</Text>
             </Pressable>
@@ -283,11 +276,21 @@ export default function ProviderPortfolioScreen() {
                 disabled={!pickedImage || uploading}
               >
                 {uploading ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <Text style={styles.primaryButtonText}>
+                    {getTranslations(language).providerMarketplace.common.uploading.replace(
+                      '{progress}',
+                      String(uploadProgress),
+                    )}
+                  </Text>
                 ) : (
                   <Text style={styles.primaryButtonText}>{copy.upload}</Text>
                 )}
               </Pressable>
+              {uploading ? (
+                <View style={styles.progressTrack}>
+                  <View style={[styles.progressFill, { width: `${uploadProgress}%` }]} />
+                </View>
+              ) : null}
             </View>
             {notice ? <Text style={styles.successText}>{notice}</Text> : null}
             {error ? (
@@ -402,6 +405,14 @@ const styles = StyleSheet.create({
     marginTop: 13,
   },
   primaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#E2EAE3',
+    overflow: 'hidden',
+    marginTop: 8,
+  },
+  progressFill: { height: '100%', backgroundColor: '#16804A' },
   disabled: { opacity: 0.6 },
   itemCard: {
     flexDirection: 'row',
