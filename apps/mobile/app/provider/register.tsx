@@ -152,7 +152,7 @@ export default function ProviderRegistration() {
       <Text style={styles.heading}>Choose your provider type</Text>
 
       <Pressable
-        style={[styles.option, providerType === 'individual' && styles.selected]}
+        style={[styles.option, providerType === 'restaurant' && styles.selected]}
         onPress={() => setProviderType('restaurant')}
       >
         <Text style={styles.optionTitle}>Restaurant</Text>
