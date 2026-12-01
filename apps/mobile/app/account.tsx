@@ -530,14 +530,14 @@ export default function AccountScreen() {
                   <TextInput style={[styles.input, styles.dateInput]} placeholder="MM" value={month} onChangeText={setMonth} keyboardType="number-pad" maxLength={2} />
                   <TextInput style={[styles.input, styles.yearInput]} placeholder="YYYY" value={year} onChangeText={setYear} keyboardType="number-pad" maxLength={4} />
                 </View>
-                <Text style={styles.sectionTitle}>Your location</Text>
-                <Text style={styles.helper}>Use GPS or move the map pin to set your location. You can also choose the areas manually below.</Text>
+                <Text style={styles.sectionTitle}>{language === 'fr' ? 'Votre localisation' : 'Your location'}</Text>
+                <Text style={styles.helper}>{language === 'fr' ? 'Utilisez le GPS ou déplacez le repère pour définir votre position. Vous pouvez aussi choisir les zones manuellement.' : 'Use GPS or move the map pin to set your location. You can also choose the areas manually below.'}</Text>
                 <LocationMapPicker language={language} onLocationConfirmed={handleLocationConfirmed} />
-                <ReferencePicker label="Country" placeholder="Choose country" value={country?.name ?? ''} options={countries} loading={referenceLoading && !countries.length} onSelect={(item) => { setCountry(item); setRegion(null); setCity(null); }} />
-                <ReferencePicker label="Region / State" placeholder="Choose region" value={region?.name ?? ''} options={regions} disabled={!country} loading={referenceLoading && !!country && !regions.length} onSelect={(item) => { setRegion(item); setCity(null); }} />
-                <ReferencePicker label="City / Town" placeholder="Choose city" value={city?.name ?? ''} options={cities} disabled={!region} loading={referenceLoading && !!region && !cities.length} onSelect={setCity} />
-                <Text style={styles.fieldLabel}>Quarter / Neighbourhood</Text>
-                <TextInput style={styles.input} placeholder="Enter your quarter or neighbourhood" value={neighborhood} onChangeText={setNeighborhood} autoCapitalize="words" maxLength={120} />
+                <ReferencePicker label={language === 'fr' ? 'Pays' : 'Country'} placeholder={language === 'fr' ? 'Choisir le pays' : 'Choose country'} value={country?.name ?? ''} options={countries} loading={referenceLoading && !countries.length} onSelect={(item) => { setCountry(item); setRegion(null); setCity(null); }} />
+                <ReferencePicker label={language === 'fr' ? 'Région / État' : 'Region / State'} placeholder={language === 'fr' ? 'Choisir la région' : 'Choose region'} value={region?.name ?? ''} options={regions} disabled={!country} loading={referenceLoading && !!country && !regions.length} onSelect={(item) => { setRegion(item); setCity(null); }} />
+                <ReferencePicker label={language === 'fr' ? 'Ville' : 'City / Town'} placeholder={language === 'fr' ? 'Choisir la ville' : 'Choose city'} value={city?.name ?? ''} options={cities} disabled={!region} loading={referenceLoading && !!region && !cities.length} onSelect={setCity} />
+                <Text style={styles.fieldLabel}>{language === 'fr' ? 'Quartier' : 'Quarter / Neighbourhood'}</Text>
+                <TextInput style={styles.input} placeholder={language === 'fr' ? 'Saisissez votre quartier' : 'Enter your quarter or neighbourhood'} value={neighborhood} onChangeText={setNeighborhood} autoCapitalize="words" maxLength={120} />
                 <Text style={styles.sectionTitle}>Secure your account</Text>
                 <Text style={styles.fieldLabel}>Password</Text>
                 <TextInput style={styles.input} placeholder={copy.account.password} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" textContentType="newPassword" />
