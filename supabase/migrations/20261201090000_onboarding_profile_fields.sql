@@ -10,6 +10,15 @@ ALTER TABLE public.provider_applications
   ADD CONSTRAINT provider_applications_provider_type_check
   CHECK (provider_type IN ('individual', 'business', 'restaurant'));
 
+ALTER TABLE public.provider_applications
+  DROP CONSTRAINT IF EXISTS business_name_required;
+
+ALTER TABLE public.provider_applications
+  ADD CONSTRAINT business_name_required CHECK (
+    provider_type = 'individual'
+    OR (business_name IS NOT NULL AND length(btrim(business_name)) > 0)
+  );
+
 CREATE OR REPLACE FUNCTION private.handle_new_auth_user()
 RETURNS trigger
 LANGUAGE plpgsql
