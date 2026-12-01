@@ -288,8 +288,8 @@ export default function MarketplaceDashboardScreen() {
       setWelcomeName(
         firstName(profile?.display_name) ??
           firstName(profile?.first_name) ??
-          firstName(userResult.user?.phone) ??
-          firstName(userResult.user?.email),
+          firstName(userResult.user?.user_metadata?.first_name) ??
+          firstName(userResult.user?.user_metadata?.full_name),
       );
       const categoryIds = new Set(
         ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
