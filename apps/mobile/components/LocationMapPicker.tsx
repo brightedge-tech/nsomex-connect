@@ -106,38 +106,42 @@ export default function LocationMapPicker({ language, onLocationConfirmed }: Pro
     }
     setConfirming(true);
     setMessage(copy.resolving);
+    let resolvedAddress: ReverseAddress | null = null;
     try {
       const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${coordinate.latitude}&lon=${coordinate.longitude}`;
       const response = await fetch(url, {
         headers: {
-          'Accept': 'application/json',
+          Accept: 'application/json',
           'Accept-Language': language === 'fr' ? 'fr' : 'en',
           'User-Agent': 'NSOMEX Connect mobile app (info@nsomex.com)',
         },
       });
       if (!response.ok) throw new Error(`Reverse geocoding failed: ${response.status}`);
-      const result = await response.json() as {
-        address?: Record<string, string>;
-      };
+      const result = await response.json() as { address?: Record<string, string> };
       const address = result.address ?? {};
-      const city = address.city || address.town || address.village || address.municipality || address.hamlet || '';
-      await onLocationConfirmed({
-        ...coordinate,
-        address: {
-          country: address.country || '',
-          countryCode: (address.country_code || '').toUpperCase(),
-          region: address.state || address.province || address.region || '',
-          city,
-          neighborhood: address.neighbourhood || address.suburb || address.quarter || address.city_district || '',
-        },
-      });
-      setMessage('');
+      resolvedAddress = {
+        country: address.country || '',
+        countryCode: (address.country_code || '').toUpperCase(),
+        region: address.state || address.province || address.region || '',
+        city: address.city || address.town || address.village || address.municipality || address.hamlet || '',
+        neighborhood: address.neighbourhood || address.suburb || address.quarter || address.city_district || '',
+      };
     } catch (error) {
-      console.warn('Unable to resolve the selected map location', error);
-      await onLocationConfirmed({ ...coordinate, address: null });
+      console.warn('Unable to reverse geocode selected location', error);
+    }
+
+    try {
+      await onLocationConfirmed({ ...coordinate, address: resolvedAddress });
+      setMessage(resolvedAddress
+        ? ''
+        : language === 'fr'
+          ? 'Coordonnées enregistrées. Sélectionnez le pays, la région et la ville manuellement.'
+          : 'Coordinates captured. Please select the country, region and city manually.');
+    } catch (error) {
+      console.warn('Unable to apply selected location to the signup form', error);
       setMessage(language === 'fr'
-        ? 'Coordonnées enregistrées. Sélectionnez le pays, la région et la ville manuellement.'
-        : 'Coordinates captured. Please select the country, region and city manually.');
+        ? 'Impossible de remplir les champs. Sélectionnez le lieu manuellement.'
+        : 'The location could not be matched. Please select the areas manually.');
     } finally {
       setConfirming(false);
     }
