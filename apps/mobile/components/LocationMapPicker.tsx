@@ -28,7 +28,7 @@ const MAP_HTML = `<!doctype html>
 <script>
 (function(){
   var map = L.map('map',{zoomControl:true}).setView([8,18],3);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
     maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(map);
   var marker = null;
@@ -153,7 +153,8 @@ export default function LocationMapPicker({ language, onLocationConfirmed }: Pro
         <WebView
           ref={webViewRef}
           originWhitelist={['*']}
-          source={{ html: MAP_HTML }}
+          source={{ html: MAP_HTML, baseUrl: 'https://www.nsomex.com' }}
+          userAgent="NSOMEXConnect/1.0 (https://www.nsomex.com; info@nsomex.com)"
           onMessage={handleMessage}
           javaScriptEnabled
           domStorageEnabled
