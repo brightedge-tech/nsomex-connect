@@ -30,6 +30,12 @@
           "backgroundColor": "#FFFFFF"
         }
       ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow NSOMEX Connect to use your location to find nearby services and set your service area."
+        }
+      ],
       "expo-router",
       "expo-status-bar",
       "expo-secure-store",
