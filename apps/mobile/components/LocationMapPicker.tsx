@@ -80,7 +80,7 @@ export default function LocationMapPicker({ language, onLocationConfirmed }: Pro
     }
   }, [copy.failed]);
 
-  const useGps = useCallback(async () => {
+  const requestCurrentLocation = useCallback(async () => {
     setLocating(true);
     setMessage('');
     try {
@@ -165,7 +165,7 @@ export default function LocationMapPicker({ language, onLocationConfirmed }: Pro
       </View>
       <Text style={styles.hint}>{copy.selected}</Text>
       <View style={styles.actions}>
-        <Pressable style={styles.secondaryButton} onPress={() => void useGps()} disabled={locating || confirming}>
+        <Pressable style={styles.secondaryButton} onPress={() => void requestCurrentLocation()} disabled={locating || confirming}>
           {locating ? <ActivityIndicator color="#16804A" /> : <Text style={styles.secondaryText}>◎ {copy.gps}</Text>}
         </Pressable>
         <Pressable style={[styles.primaryButton, (!coordinate || confirming) && styles.disabled]} onPress={() => void confirmLocation()} disabled={!coordinate || confirming || locating}>

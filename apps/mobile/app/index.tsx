@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { getTranslations, type Language } from '../lib/translations';
 import { usePersistentLanguage } from '../lib/usePersistentLanguage';
@@ -21,6 +22,7 @@ type Provider = {
   description: string | null;
   years_experience: number;
   avatar_url: string | null;
+  verification_status: 'pending' | 'under_review' | 'verified' | 'rejected' | 'suspended';
   availability_status: 'available' | 'unavailable' | 'busy';
   profession_names: string[];
   service_area_labels: string[];
@@ -134,9 +136,16 @@ function ProviderCard({
             {provider.professional_name}
           </Text>
           <View style={styles.badgeRow}>
-            <View style={styles.verifiedBadge}>
-              <Text style={styles.verifiedBadgeText}>{copy.verified}</Text>
-            </View>
+            {provider.verification_status === 'verified' ? (
+              <View style={styles.verifiedBadge}>
+                <Text style={styles.verifiedBadgeText}>{copy.verified}</Text>
+              </View>
+            ) : provider.verification_status === 'pending' ||
+              provider.verification_status === 'under_review' ? (
+              <View style={styles.pendingBadge}>
+                <Text style={styles.pendingBadgeText}>{copy.pending}</Text>
+              </View>
+            ) : null}
             <Text style={styles.availabilityText}>
               {provider.availability_status === 'available'
                 ? copy.available
@@ -226,6 +235,7 @@ function HorizontalProviders({
 }
 
 export default function MarketplaceDashboardScreen() {
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ language?: string | string[] }>();
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).dashboard;
@@ -270,9 +280,9 @@ export default function MarketplaceDashboardScreen() {
             .eq('is_active', true)
             .order('name')
             .limit(1000),
-          supabase.rpc('search_public_providers', emptyParams({ p_page_size: 20 })),
+          supabase.rpc('search_public_providers_with_status', emptyParams({ p_page_size: 20 })),
           supabase.rpc(
-            'search_public_providers',
+            'search_public_providers_with_status',
             emptyParams({ p_available_only: true, p_page_size: 20 }),
           ),
         ]);
@@ -352,7 +362,7 @@ export default function MarketplaceDashboardScreen() {
             ? Promise.all(
                 restaurantProfessionIds.map((professionId) =>
                   supabase.rpc(
-                    'search_public_providers',
+                    'search_public_providers_with_status',
                     emptyParams({ p_profession_id: professionId, p_page_size: 20 }),
                   ),
                 ),
@@ -362,7 +372,7 @@ export default function MarketplaceDashboardScreen() {
             ? Promise.all(
                 transportProfessionIds.map((professionId) =>
                   supabase.rpc(
-                    'search_public_providers',
+                    'search_public_providers_with_status',
                     emptyParams({ p_profession_id: professionId, p_page_size: 20 }),
                   ),
                 ),
@@ -413,7 +423,7 @@ export default function MarketplaceDashboardScreen() {
       void (async () => {
         try {
           const { data, error: searchError } = await supabase.rpc(
-            'search_public_providers',
+            'search_public_providers_with_status',
             emptyParams({ p_search: query, p_page_size: 10 }),
           );
           if (searchError) throw searchError;
@@ -492,7 +502,7 @@ export default function MarketplaceDashboardScreen() {
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <Text style={styles.brand}>NSOMEX CONNECT</Text>
         <View style={styles.headerActions}>
           <View style={styles.languageOptions}>
@@ -757,7 +767,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 54,
     paddingHorizontal: 16,
     paddingBottom: 14,
     backgroundColor: '#FFFFFF',
@@ -879,6 +888,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   verifiedBadgeText: { color: '#16804A', fontSize: 9, fontWeight: '900' },
+  pendingBadge: {
+    backgroundColor: '#FFF4E5',
+    borderRadius: 8,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+  },
+  pendingBadgeText: { color: '#9A5A00', fontSize: 9, fontWeight: '900' },
   availabilityText: { color: '#66736A', fontSize: 10, fontWeight: '700' },
   providerMeta: { color: '#536358', fontSize: 11, lineHeight: 16, marginTop: 4 },
   providerAreas: { color: '#16804A', fontSize: 11, lineHeight: 16, marginTop: 3 },

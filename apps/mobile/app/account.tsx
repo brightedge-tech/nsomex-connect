@@ -208,50 +208,75 @@ export default function AccountScreen() {
   useEffect(() => {
     if (mode !== 'signup') return;
     let active = true;
-    setReferenceLoading(true);
-    supabase.from('countries').select('id, name, iso_alpha_2')
-      .eq('is_active', true).order('name')
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) {
+    const loadCountries = async () => {
+      setReferenceLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('countries')
+          .select('id, name, iso_alpha_2')
+          .eq('is_active', true)
+          .order('name');
+        if (error) throw error;
+        if (active) setCountries((data ?? []) as ReferenceOption[]);
+      } catch (error) {
+        if (active) {
           console.error('Unable to load country reference data', error);
           Alert.alert(copy.account.errorTitle, 'Location options could not be loaded. Please try again.');
-        } else {
-          setCountries((data ?? []) as ReferenceOption[]);
         }
-      })
-      .finally(() => { if (active) setReferenceLoading(false); });
+      } finally {
+        if (active) setReferenceLoading(false);
+      }
+    };
+    void loadCountries();
     return () => { active = false; };
   }, [copy.account.errorTitle, mode]);
 
   useEffect(() => {
-    if (!country) { setRegions([]); setRegion(null); setCities([]); setCity(null); return; }
+    if (!country) return;
     let active = true;
-    setReferenceLoading(true);
-    supabase.from('regions').select('id, name')
-      .eq('country_id', country.id).eq('is_active', true).order('name')
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) console.error('Unable to load regions', error);
-        setRegions((data ?? []) as ReferenceOption[]);
-      })
-      .finally(() => { if (active) setReferenceLoading(false); });
+    const loadRegions = async () => {
+      setReferenceLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('regions')
+          .select('id, name')
+          .eq('country_id', country.id)
+          .eq('is_active', true)
+          .order('name');
+        if (error) throw error;
+        if (active) setRegions((data ?? []) as ReferenceOption[]);
+      } catch (error) {
+        if (active) console.error('Unable to load regions', error);
+      } finally {
+        if (active) setReferenceLoading(false);
+      }
+    };
+    void loadRegions();
     return () => { active = false; };
   }, [country]);
 
   useEffect(() => {
-    if (!country || !region) { setCities([]); setCity(null); return; }
+    if (!country || !region) return;
     let active = true;
-    setReferenceLoading(true);
-    supabase.from('cities').select('id, name')
-      .eq('country_id', country.id).eq('region_id', region.id)
-      .eq('is_active', true).order('name')
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) console.error('Unable to load cities', error);
-        setCities((data ?? []) as ReferenceOption[]);
-      })
-      .finally(() => { if (active) setReferenceLoading(false); });
+    const loadCities = async () => {
+      setReferenceLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('cities')
+          .select('id, name')
+          .eq('country_id', country.id)
+          .eq('region_id', region.id)
+          .eq('is_active', true)
+          .order('name');
+        if (error) throw error;
+        if (active) setCities((data ?? []) as ReferenceOption[]);
+      } catch (error) {
+        if (active) console.error('Unable to load cities', error);
+      } finally {
+        if (active) setReferenceLoading(false);
+      }
+    };
+    void loadCities();
     return () => { active = false; };
   }, [country, region]);
 
@@ -309,7 +334,9 @@ export default function AccountScreen() {
     }
 
     setCountry(countryMatch);
+    setRegions([]);
     setRegion(null);
+    setCities([]);
     setCity(null);
     const { data: regionOptions, error: regionError } = await supabase
       .from('regions').select('id, name').eq('country_id', countryMatch.id)
@@ -533,8 +560,8 @@ export default function AccountScreen() {
                 <Text style={styles.sectionTitle}>{language === 'fr' ? 'Votre localisation' : 'Your location'}</Text>
                 <Text style={styles.helper}>{language === 'fr' ? 'Utilisez le GPS ou déplacez le repère pour définir votre position. Vous pouvez aussi choisir les zones manuellement.' : 'Use GPS or move the map pin to set your location. You can also choose the areas manually below.'}</Text>
                 <LocationMapPicker language={language} onLocationConfirmed={handleLocationConfirmed} />
-                <ReferencePicker label={language === 'fr' ? 'Pays' : 'Country'} placeholder={language === 'fr' ? 'Choisir le pays' : 'Choose country'} value={country?.name ?? ''} options={countries} loading={referenceLoading && !countries.length} onSelect={(item) => { setCountry(item); setRegion(null); setCity(null); }} />
-                <ReferencePicker label={language === 'fr' ? 'Région / État' : 'Region / State'} placeholder={language === 'fr' ? 'Choisir la région' : 'Choose region'} value={region?.name ?? ''} options={regions} disabled={!country} loading={referenceLoading && !!country && !regions.length} onSelect={(item) => { setRegion(item); setCity(null); }} />
+                <ReferencePicker label={language === 'fr' ? 'Pays' : 'Country'} placeholder={language === 'fr' ? 'Choisir le pays' : 'Choose country'} value={country?.name ?? ''} options={countries} loading={referenceLoading && !countries.length} onSelect={(item) => { setCountry(item); setRegions([]); setRegion(null); setCities([]); setCity(null); }} />
+                <ReferencePicker label={language === 'fr' ? 'Région / État' : 'Region / State'} placeholder={language === 'fr' ? 'Choisir la région' : 'Choose region'} value={region?.name ?? ''} options={regions} disabled={!country} loading={referenceLoading && !!country && !regions.length} onSelect={(item) => { setRegion(item); setCities([]); setCity(null); }} />
                 <ReferencePicker label={language === 'fr' ? 'Ville' : 'City / Town'} placeholder={language === 'fr' ? 'Choisir la ville' : 'Choose city'} value={city?.name ?? ''} options={cities} disabled={!region} loading={referenceLoading && !!region && !cities.length} onSelect={setCity} />
                 <Text style={styles.fieldLabel}>{language === 'fr' ? 'Quartier' : 'Quarter / Neighbourhood'}</Text>
                 <TextInput style={styles.input} placeholder={language === 'fr' ? 'Saisissez votre quartier' : 'Enter your quarter or neighbourhood'} value={neighborhood} onChangeText={setNeighborhood} autoCapitalize="words" maxLength={120} />
