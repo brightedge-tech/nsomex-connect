@@ -17,6 +17,7 @@ import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import type { Session } from '@supabase/supabase-js';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import { supabase } from '../lib/supabase';
+import LocationMapPicker, { type ConfirmedLocation } from '../components/LocationMapPicker';
 import { unregisterCurrentAndroidPushDevice } from '../lib/pushNotifications';
 import { sanitizeReturnTo, validatePasswordStrength } from '../lib/auth';
 import {
@@ -28,6 +29,10 @@ import {
 } from '../lib/translations';
 
 type ReferenceOption = { id: string; name: string; iso_alpha_2?: string };
+
+function normalizeLocationName(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase();
+}
 type PickerProps = {
   label: string;
   placeholder: string;
@@ -154,6 +159,8 @@ export default function AccountScreen() {
   const [region, setRegion] = useState<ReferenceOption | null>(null);
   const [city, setCity] = useState<ReferenceOption | null>(null);
   const [neighborhood, setNeighborhood] = useState('');
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
   const [referenceLoading, setReferenceLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
@@ -285,6 +292,53 @@ export default function AccountScreen() {
     void continueToRoleHome(session.user.id);
   }, [continueToRoleHome, loading, params.continue, session]);
 
+  async function handleLocationConfirmed(location: ConfirmedLocation) {
+    setLatitude(location.latitude);
+    setLongitude(location.longitude);
+    const address = location.address;
+    if (!address) return;
+    if (address.neighborhood) setNeighborhood(address.neighborhood);
+
+    const countryMatch = countries.find((item) =>
+      (address.countryCode && item.iso_alpha_2?.toUpperCase() === address.countryCode.toUpperCase()) ||
+      (address.country && normalizeLocationName(item.name) === normalizeLocationName(address.country)),
+    );
+    if (!countryMatch) {
+      Alert.alert(copy.account.errorTitle, 'Your coordinates were captured, but the country could not be matched. Please select your country manually.');
+      return;
+    }
+
+    setCountry(countryMatch);
+    setRegion(null);
+    setCity(null);
+    const { data: regionOptions, error: regionError } = await supabase
+      .from('regions').select('id, name').eq('country_id', countryMatch.id)
+      .eq('is_active', true).order('name');
+    if (regionError) throw regionError;
+    const availableRegions = (regionOptions ?? []) as ReferenceOption[];
+    setRegions(availableRegions);
+    const regionMatch = availableRegions.find((item) =>
+      normalizeLocationName(item.name) === normalizeLocationName(address.region),
+    );
+    if (!regionMatch) {
+      Alert.alert(copy.account.errorTitle, 'Your country was identified. Please choose the region and city from the lists.');
+      return;
+    }
+
+    setRegion(regionMatch);
+    const { data: cityOptions, error: cityError } = await supabase
+      .from('cities').select('id, name').eq('country_id', countryMatch.id)
+      .eq('region_id', regionMatch.id).eq('is_active', true).order('name');
+    if (cityError) throw cityError;
+    const availableCities = (cityOptions ?? []) as ReferenceOption[];
+    setCities(availableCities);
+    const cityMatch = availableCities.find((item) =>
+      normalizeLocationName(item.name) === normalizeLocationName(address.city),
+    );
+    if (cityMatch) setCity(cityMatch);
+    else Alert.alert(copy.account.errorTitle, 'Your country and region were identified. Please choose your city from the list.');
+  }
+
   function validBirthDate() {
     const d = Number(day), m = Number(month), y = Number(year);
     if (!/^\d{1,2}$/.test(day) || !/^\d{1,2}$/.test(month) || !/^\d{4}$/.test(year)) return null;
@@ -358,6 +412,8 @@ export default function AccountScreen() {
               region_id: region!.id,
               city_id: city!.id,
               neighborhood_name: neighborhood.trim() || null,
+              latitude,
+              longitude,
               provider_type: role === 'provider' ? providerType : null,
             },
           },
@@ -475,7 +531,8 @@ export default function AccountScreen() {
                   <TextInput style={[styles.input, styles.yearInput]} placeholder="YYYY" value={year} onChangeText={setYear} keyboardType="number-pad" maxLength={4} />
                 </View>
                 <Text style={styles.sectionTitle}>Your location</Text>
-                <Text style={styles.helper}>Your location helps customers discover relevant nearby providers and services. You can change it later.</Text>
+                <Text style={styles.helper}>Use GPS or move the map pin to set your location. You can also choose the areas manually below.</Text>
+                <LocationMapPicker language={language} onLocationConfirmed={handleLocationConfirmed} />
                 <ReferencePicker label="Country" placeholder="Choose country" value={country?.name ?? ''} options={countries} loading={referenceLoading && !countries.length} onSelect={(item) => { setCountry(item); setRegion(null); setCity(null); }} />
                 <ReferencePicker label="Region / State" placeholder="Choose region" value={region?.name ?? ''} options={regions} disabled={!country} loading={referenceLoading && !!country && !regions.length} onSelect={(item) => { setRegion(item); setCity(null); }} />
                 <ReferencePicker label="City / Town" placeholder="Choose city" value={city?.name ?? ''} options={cities} disabled={!region} loading={referenceLoading && !!region && !cities.length} onSelect={setCity} />
