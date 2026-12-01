@@ -37,6 +37,15 @@ type Profession = {
   category_id: string;
   category_slug?: string | null;
 };
+type FeaturedProduct = {
+  id: string;
+  provider_id: string;
+  name: string;
+  price: number | null;
+  currency_code: string | null;
+  image_url: string | null;
+  provider_name: string;
+};
 
 type SectionKey = 'services' | 'businesses' | 'restaurants' | 'transport';
 
@@ -241,6 +250,8 @@ export default function MarketplaceDashboardScreen() {
   const [availableProviders, setAvailableProviders] = useState<Provider[]>([]);
   const [restaurantProviders, setRestaurantProviders] = useState<Provider[]>([]);
   const [transportProviders, setTransportProviders] = useState<Provider[]>([]);
+  const [featuredProducts, setFeaturedProducts] = useState<FeaturedProduct[]>([]);
+  const [productFeedError, setProductFeedError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Provider[]>([]);
   const [searching, setSearching] = useState(false);
@@ -334,6 +345,84 @@ export default function MarketplaceDashboardScreen() {
     }
   }, [copy.loadError]);
 
+  const loadProductFeed = useCallback(async () => {
+    setProductFeedError('');
+    try {
+      const { data: rows, error: productError } = await supabase
+        .from('provider_products')
+        .select('id, provider_id, name, price, currencies(code)')
+        .eq('publication_status', 'published')
+        .neq('stock_status', 'out_of_stock')
+        .order('created_at', { ascending: false })
+        .limit(12);
+      if (productError) throw productError;
+
+      const products = rows ?? [];
+      const providerIds = [...new Set(products.map((product) => product.provider_id))];
+      if (!providerIds.length) {
+        setFeaturedProducts([]);
+        return;
+      }
+
+      const [providerResult, imageResult] = await Promise.all([
+        supabase
+          .from('provider_directory')
+          .select('provider_id, professional_name')
+          .in('provider_id', providerIds),
+        supabase
+          .from('provider_product_images')
+          .select('product_id, storage_path, sort_order')
+          .in(
+            'product_id',
+            products.map((product) => product.id),
+          )
+          .order('sort_order')
+          .limit(120),
+      ]);
+      if (providerResult.error) throw providerResult.error;
+      if (imageResult.error) throw imageResult.error;
+
+      const providerNames = new Map(
+        (providerResult.data ?? []).map((provider) => [
+          provider.provider_id,
+          provider.professional_name,
+        ]),
+      );
+      const firstImageByProduct = new Map<string, string>();
+      for (const image of imageResult.data ?? []) {
+        if (firstImageByProduct.has(image.product_id)) continue;
+        const { data, error: signedError } = await supabase.storage
+          .from('marketplace-images')
+          .createSignedUrl(image.storage_path, 15 * 60);
+        if (signedError) throw signedError;
+        firstImageByProduct.set(image.product_id, data.signedUrl);
+      }
+
+      setFeaturedProducts(
+        products.flatMap((product) => {
+          const providerName = providerNames.get(product.provider_id);
+          if (!providerName) return [];
+          const currencyRows = product.currencies as { code: string }[] | null;
+          const currency = currencyRows?.[0] ?? null;
+          return [
+            {
+              id: product.id,
+              provider_id: product.provider_id,
+              name: product.name,
+              price: product.price,
+              currency_code: currency?.code ?? null,
+              image_url: firstImageByProduct.get(product.id) ?? null,
+              provider_name: providerName,
+            },
+          ];
+        }),
+      );
+    } catch (reason) {
+      setProductFeedError(errorMessage(reason, copy.loadError));
+      setFeaturedProducts([]);
+    }
+  }, [copy.loadError]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -365,7 +454,8 @@ export default function MarketplaceDashboardScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadDashboard();
-    }, [loadDashboard]),
+      void loadProductFeed();
+    }, [loadDashboard, loadProductFeed]),
   );
 
   function handleSearchChange(value: string) {
@@ -470,7 +560,7 @@ export default function MarketplaceDashboardScreen() {
           </View>
           <Pressable
             style={styles.profileButton}
-            onPress={() => openRoute('/account')}
+            onPress={() => openRoute('/customer')}
             accessibilityRole="button"
             accessibilityLabel={copy.profile}
           >
@@ -483,7 +573,16 @@ export default function MarketplaceDashboardScreen() {
         <Text style={styles.welcomeTitle}>
           {welcomeName ? copy.welcome.replace('{name}', welcomeName) : copy.guestWelcome}
         </Text>
-        <Text style={styles.location}>⌖ {copy.location}</Text>
+        <Pressable
+          style={styles.locationButton}
+          onPress={() => openProviders()}
+          accessibilityRole="button"
+          accessibilityLabel={copy.changeLocation}
+        >
+          <Text style={styles.location}>
+            ⌖ {copy.location} · {copy.changeLocation}
+          </Text>
+        </Pressable>
 
         <View style={styles.searchCard}>
           <TextInput
@@ -512,6 +611,18 @@ export default function MarketplaceDashboardScreen() {
               ) : (
                 <EmptyState title={copy.searchNoResults} hint={copy.searchNoResultsHint} />
               )}
+              <Pressable
+                style={styles.searchProductsButton}
+                onPress={() =>
+                  router.push({
+                    pathname: '/products',
+                    params: { search: searchQuery.trim(), language },
+                  } as unknown as Href)
+                }
+                accessibilityRole="button"
+              >
+                <Text style={styles.searchProductsText}>{copy.searchProducts} ›</Text>
+              </Pressable>
             </View>
           ) : null}
         </View>
@@ -633,6 +744,76 @@ export default function MarketplaceDashboardScreen() {
             {!providers.length ? <EmptyState title={copy.noFeaturedBusinesses} /> : null}
 
             <SectionHeader
+              title={copy.featuredProducts}
+              actionLabel={copy.viewAllProducts}
+              onAction={() => openRoute('/products')}
+            />
+            {productFeedError ? (
+              <View style={styles.errorCard}>
+                <Text style={styles.errorText}>{productFeedError}</Text>
+                <Pressable onPress={() => void loadProductFeed()}>
+                  <Text style={styles.retry}>{copy.retry}</Text>
+                </Pressable>
+              </View>
+            ) : featuredProducts.length ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.horizontalContent}
+              >
+                {featuredProducts.map((product) => (
+                  <Pressable
+                    key={product.id}
+                    style={styles.productCard}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/products/[id]',
+                        params: { id: product.id, language },
+                      } as unknown as Href)
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={copy.openProduct.replace('{name}', product.name)}
+                  >
+                    {product.image_url ? (
+                      <Image source={{ uri: product.image_url }} style={styles.productImage} />
+                    ) : (
+                      <View style={styles.productImageFallback}>
+                        <Text style={styles.productImageFallbackText}>NSOMEX</Text>
+                      </View>
+                    )}
+                    <Text style={styles.productName} numberOfLines={2}>
+                      {product.name}
+                    </Text>
+                    <Text style={styles.productProvider} numberOfLines={1}>
+                      {product.provider_name}
+                    </Text>
+                    {product.price !== null ? (
+                      <Text style={styles.productPrice}>
+                        {product.currency_code ?? 'XAF'}{' '}
+                        {new Intl.NumberFormat(language === 'fr' ? 'fr-CM' : 'en-CM').format(
+                          Number(product.price),
+                        )}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : (
+              <EmptyState title={copy.noFeaturedProducts} />
+            )}
+
+            <SectionHeader title={copy.recentlyAdded} />
+            {providers.length ? (
+              <HorizontalProviders
+                providers={providers.slice(0, 8)}
+                language={language}
+                onOpen={(provider) => openProvider(provider.provider_id)}
+              />
+            ) : (
+              <EmptyState title={copy.noFeaturedBusinesses} />
+            )}
+
+            <SectionHeader
               title={copy.restaurantsSection}
               actionLabel={copy.viewProviders}
               onAction={() => openProviders()}
@@ -666,7 +847,7 @@ export default function MarketplaceDashboardScreen() {
             { key: 'explore', label: copy.explore, pathname: '/providers', active: false },
             { key: 'messages', label: copy.messages, pathname: '/messages', active: false },
             { key: 'bookings', label: copy.bookings, pathname: '/bookings', active: false },
-            { key: 'account', label: copy.account, pathname: '/account', active: false },
+            { key: 'account', label: copy.account, pathname: '/customer', active: false },
           ] as const
         ).map((item) => (
           <Pressable
@@ -741,6 +922,7 @@ const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 28 },
   welcomeTitle: { color: '#15251A', fontSize: 24, fontWeight: '900', lineHeight: 30 },
   location: { color: '#66736A', fontSize: 13, fontWeight: '700', marginTop: 5 },
+  locationButton: { alignSelf: 'flex-start' },
   searchCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -760,6 +942,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   searchResults: { marginTop: 10, gap: 8 },
+  searchProductsButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#119B89',
+    backgroundColor: '#FFFFFF',
+  },
+  searchProductsText: { color: '#119B89', fontSize: 12, fontWeight: '800' },
   sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 22 },
   sectionCard: {
     width: '48.5%',
@@ -803,6 +995,27 @@ const styles = StyleSheet.create({
   },
   popularName: { color: '#15251A', fontSize: 14, fontWeight: '800', flex: 1, lineHeight: 19 },
   popularArrow: { color: '#16804A', fontSize: 24, fontWeight: '700', marginLeft: 8 },
+  productCard: {
+    width: 210,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2EAE3',
+    backgroundColor: '#FFFFFF',
+    padding: 10,
+  },
+  productImage: { width: '100%', height: 125, borderRadius: 10, backgroundColor: '#E8EFF0' },
+  productImageFallback: {
+    width: '100%',
+    height: 125,
+    borderRadius: 10,
+    backgroundColor: '#E6F5F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  productImageFallbackText: { color: '#119B89', fontWeight: '900' },
+  productName: { color: '#17354A', fontSize: 14, fontWeight: '900', marginTop: 9, minHeight: 34 },
+  productProvider: { color: '#66736A', fontSize: 11, marginTop: 4 },
+  productPrice: { color: '#119B89', fontWeight: '900', marginTop: 6 },
   providerCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,

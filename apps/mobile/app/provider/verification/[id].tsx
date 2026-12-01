@@ -4,6 +4,7 @@ import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { supabase } from '../../../lib/supabase';
 import { getTranslations, type Language } from '../../../lib/translations';
+import { usePersistentLanguage } from '../../../lib/usePersistentLanguage';
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ACCEPTED_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const;
@@ -38,29 +39,24 @@ type ProviderNotification = {
   created_at: string;
 };
 
-const DOCUMENT_LABELS: Record<DocumentType, string> = {
-  national_id: 'National ID',
-  passport: 'Passport',
-  professional_certificate: 'Professional Certificate',
-  business_registration: 'Business Registration',
-  other: 'Other supporting document',
-};
-
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Please try again.';
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
 }
 
-function getRequiredDocuments(providerType: ProviderType) {
+function getRequiredDocuments(
+  providerType: ProviderType,
+  copy: ReturnType<typeof getTranslations>['providerVerification'],
+) {
   if (providerType === 'business') {
     return [
       {
         key: 'business_registration',
-        label: 'Business Registration',
+        label: copy.businessRegistration,
         isComplete: (types: DocumentType[]) => types.includes('business_registration'),
       },
       {
         key: 'representative_identity',
-        label: "Representative's National ID or Passport",
+        label: copy.representativeIdentity,
         isComplete: (types: DocumentType[]) =>
           types.includes('national_id') || types.includes('passport'),
       },
@@ -70,7 +66,7 @@ function getRequiredDocuments(providerType: ProviderType) {
   return [
     {
       key: 'provider_identity',
-      label: 'National ID or Passport',
+      label: copy.providerIdentity,
       isComplete: (types: DocumentType[]) =>
         types.includes('national_id') || types.includes('passport'),
     },
@@ -78,9 +74,12 @@ function getRequiredDocuments(providerType: ProviderType) {
 }
 
 export default function ProviderVerificationScreen() {
-  const { id: routeId } = useLocalSearchParams<{ id: string }>();
+  const { id: routeId, language: routeLanguage } = useLocalSearchParams<{
+    id: string;
+    language?: string | string[];
+  }>();
   const applicationId = Array.isArray(routeId) ? routeId[0] : routeId;
-  const [language, setLanguage] = useState<Language>('en');
+  const [language, setLanguage] = usePersistentLanguage(routeLanguage);
   const copy = getTranslations(language).providerVerification;
   const [application, setApplication] = useState<Application | null>(null);
   const [canConfigureStorefront, setCanConfigureStorefront] = useState(false);
@@ -105,7 +104,7 @@ export default function ProviderVerificationScreen() {
       setErrorMessage('');
 
       if (!applicationId) {
-        setErrorMessage('This verification link is missing its application ID.');
+        setErrorMessage(copy.linkMissing);
         setLoading(false);
         return;
       }
@@ -118,7 +117,7 @@ export default function ProviderVerificationScreen() {
 
         if (authError) throw authError;
         if (!user) {
-          throw new Error('Sign in to the account used to start this application.');
+          throw new Error(copy.signInRequired);
         }
 
         const { data: applicationData, error: applicationError } = await supabase
@@ -131,7 +130,7 @@ export default function ProviderVerificationScreen() {
         if (applicationError) throw applicationError;
         if (!applicationData || applicationData.user_id !== user.id) {
           throw new Error(
-            'This application does not exist or you do not have permission to access it.',
+            copy.noPermission,
           );
         }
         if (
@@ -139,7 +138,7 @@ export default function ProviderVerificationScreen() {
             applicationData.provider_type,
           )
         ) {
-          throw new Error('This application has an unsupported provider type.');
+          throw new Error(copy.unsupportedProvider);
         }
 
         const [
@@ -189,7 +188,7 @@ export default function ProviderVerificationScreen() {
       } catch (error) {
         if (active) {
           setErrorMessage(
-            getErrorMessage(error) || 'The application could not be loaded. Please try again.',
+            getErrorMessage(error, copy.loadError),
           );
         }
       } finally {
@@ -201,7 +200,7 @@ export default function ProviderVerificationScreen() {
     return () => {
       active = false;
     };
-  }, [applicationId]);
+  }, [applicationId, copy]);
 
   const documentTypeOptions = useMemo(() => {
     const requiredTypes: DocumentType[] =
@@ -220,11 +219,11 @@ export default function ProviderVerificationScreen() {
       ...pendingDocuments.map((document) => document.documentType),
     ];
 
-    return getRequiredDocuments(application.provider_type).map((required) => ({
+    return getRequiredDocuments(application.provider_type, copy).map((required) => ({
       ...required,
       complete: required.isComplete(availableTypes),
     }));
-  }, [application, pendingDocuments, savedDocuments]);
+  }, [application, copy, pendingDocuments, savedDocuments]);
 
   const requiredDocumentsComplete =
     requiredChecks.length > 0 && requiredChecks.every((item) => item.complete);
@@ -258,12 +257,12 @@ export default function ProviderVerificationScreen() {
 
       for (const asset of result.assets) {
         if (!ACCEPTED_MIME_TYPES.includes(asset.mimeType as (typeof ACCEPTED_MIME_TYPES)[number])) {
-          invalidFiles.push(`${asset.name}: unsupported file type`);
+          invalidFiles.push(copy.unsupportedFile.replace('{file}', asset.name));
           continue;
         }
 
         if (asset.size !== undefined && asset.size > MAX_FILE_SIZE) {
-          invalidFiles.push(`${asset.name}: larger than 20 MB`);
+          invalidFiles.push(copy.fileTooLarge.replace('{file}', asset.name));
           continue;
         }
 
@@ -280,10 +279,12 @@ export default function ProviderVerificationScreen() {
       });
 
       if (invalidFiles.length > 0) {
-        setErrorMessage(`${invalidFiles.join('. ')}. Choose PDF, JPEG or PNG files up to 20 MB.`);
+        setErrorMessage(`${invalidFiles.join('. ')}. ${copy.fileTypes}`);
       }
     } catch (error) {
-      setErrorMessage(`Document selection failed. ${getErrorMessage(error)}`);
+      setErrorMessage(
+        copy.selectDocumentsFailed.replace('{reason}', getErrorMessage(error, copy.retry)),
+      );
     } finally {
       setSelecting(false);
     }
@@ -314,18 +315,22 @@ export default function ProviderVerificationScreen() {
       for (let index = 0; index < documentsToUpload.length; index += 1) {
         const document = documentsToUpload[index];
         currentDocumentName = document.asset.name;
-        setUploadProgress(`Uploading ${index + 1} of ${documentsToUpload.length}`);
+        setUploadProgress(
+          copy.uploadProgress
+            .replace('{current}', String(index + 1))
+            .replace('{total}', String(documentsToUpload.length)),
+        );
 
         let storagePath = document.storagePath;
         if (!storagePath) {
           const response = await fetch(document.asset.uri);
           if (!response.ok) {
-            throw new Error(`Could not read ${document.asset.name}.`);
+            throw new Error(copy.couldNotReadFile.replace('{file}', document.asset.name));
           }
 
           const fileData = await response.arrayBuffer();
           if (fileData.byteLength > MAX_FILE_SIZE) {
-            throw new Error(`${document.asset.name} is larger than 20 MB.`);
+            throw new Error(copy.fileTooLarge.replace('{file}', document.asset.name));
           }
 
           const safeName = document.asset.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -377,21 +382,24 @@ export default function ProviderVerificationScreen() {
       );
       setNotice(
         application.verification_status === 'approved'
-          ? 'Your documents were saved. Your application remains approved.'
+          ? copy.uploadNoticeApproved
           : application.verification_status === 'rejected'
-            ? 'Your documents were saved. Your application status remains unchanged; contact NSOMEX support if you need a new review.'
-            : 'Your required documents are saved. Your application is awaiting NSOMEX administrator review.',
+            ? copy.uploadNoticeRejected
+            : copy.uploadNoticePending,
       );
     } catch (error) {
       setPendingDocuments((current) =>
         current.filter((document) => !completedIds.has(document.id)),
       );
       setErrorMessage(
-        `Could not finish saving ${currentDocumentName || 'your documents'}. ${
-          completedIds.size > 0
-            ? 'Some documents were saved; the remaining file is still available to retry.'
-            : 'No success was recorded. Your selected file is available to retry.'
-        } ${getErrorMessage(error)}`,
+        copy.uploadError
+          .replace('{file}', currentDocumentName || copy.title)
+          .replace(
+            '{reason}',
+            completedIds.size > 0
+              ? copy.uploadPartialError
+              : copy.uploadFailedError,
+          ) + ` ${getErrorMessage(error, copy.retry)}`,
       );
     } finally {
       setUploading(false);
@@ -402,9 +410,9 @@ export default function ProviderVerificationScreen() {
   if (loading) {
     return (
       <View style={styles.centered}>
-        <Stack.Screen options={{ title: 'Verify your documents' }} />
+        <Stack.Screen options={{ title: copy.title }} />
         <ActivityIndicator size="large" color="#16804A" />
-        <Text style={styles.loadingText}>Loading your application…</Text>
+        <Text style={styles.loadingText}>{copy.loading}</Text>
       </View>
     );
   }
@@ -412,8 +420,8 @@ export default function ProviderVerificationScreen() {
   if (errorMessage && !application) {
     return (
       <View style={styles.centered}>
-        <Stack.Screen options={{ title: 'Verify your documents' }} />
-        <Text style={styles.errorTitle}>Unable to open verification</Text>
+        <Stack.Screen options={{ title: copy.title }} />
+        <Text style={styles.errorTitle}>{copy.missingApplication}</Text>
         <Text style={styles.errorText}>{errorMessage}</Text>
       </View>
     );
@@ -427,7 +435,7 @@ export default function ProviderVerificationScreen() {
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
-      <Stack.Screen options={{ title: 'Verify your documents' }} />
+      <Stack.Screen options={{ title: copy.title }} />
 
       <View style={styles.languageOptions}>
         <Text style={styles.languageLabel}>{copy.language}</Text>
@@ -452,17 +460,19 @@ export default function ProviderVerificationScreen() {
       </View>
 
       <Text style={styles.brand}>NSOMEX CONNECT</Text>
-      <Text style={styles.title}>Verify your documents</Text>
+      <Text style={styles.title}>{copy.title}</Text>
       <Text style={styles.subtitle}>
-        Provide the required documents to verify your{' '}
-        {application.provider_type === 'business' ? 'business' : 'provider'} application.
+        {copy.subtitle.replace(
+          '{providerType}',
+          application.provider_type === 'business' ? copy.business : copy.provider,
+        )}
       </Text>
 
       <View style={styles.statusCard}>
-        <Text style={styles.statusCaption}>APPLICATION STATUS</Text>
+        <Text style={styles.statusCaption}>{copy.statusCaption}</Text>
         <Text style={styles.statusValue}>{statusLabel}</Text>
         <Text style={styles.statusHint}>
-          Only an NSOMEX administrator can change your verification status.
+          {copy.statusHint}
         </Text>
       </View>
 
@@ -501,15 +511,12 @@ export default function ProviderVerificationScreen() {
             } as Href)
           }
         >
-          <Text style={styles.buttonText}>Set up your storefront</Text>
+          <Text style={styles.buttonText}>{copy.setUpStorefront}</Text>
         </Pressable>
       ) : null}
 
-      <Text style={styles.heading}>Required documents</Text>
-      <Text style={styles.helper}>
-        Add all required documents before submitting for review. National ID or Passport satisfies
-        the identity requirement.
-      </Text>
+      <Text style={styles.heading}>{copy.requiredDocuments}</Text>
+      <Text style={styles.helper}>{copy.addRequiredDocuments}</Text>
 
       {requiredChecks.map((item) => (
         <View key={item.key} style={styles.requirementRow}>
@@ -520,7 +527,9 @@ export default function ProviderVerificationScreen() {
           </View>
           <View style={styles.requirementCopy}>
             <Text style={styles.requirementTitle}>{item.label}</Text>
-            <Text style={styles.requirementState}>{item.complete ? 'Complete' : 'Missing'}</Text>
+            <Text style={styles.requirementState}>
+              {item.complete ? copy.complete : copy.missing}
+            </Text>
           </View>
         </View>
       ))}
@@ -534,7 +543,7 @@ export default function ProviderVerificationScreen() {
               style={styles.savedDocument}
             >
               <Text style={styles.savedDocumentTitle}>
-                {DOCUMENT_LABELS[document.document_type]}
+                {copy.documentTypes[document.document_type]}
               </Text>
               <Text style={styles.savedDocumentName}>{document.document_name}</Text>
             </View>
@@ -566,7 +575,7 @@ export default function ProviderVerificationScreen() {
                 selectedDocumentType === documentType && styles.typeOptionTextSelected,
               ]}
             >
-              {DOCUMENT_LABELS[documentType]}
+              {copy.documentTypes[documentType]}
             </Text>
           </Pressable>
         ))}
@@ -580,7 +589,7 @@ export default function ProviderVerificationScreen() {
         {selecting ? (
           <ActivityIndicator color="#16804A" />
         ) : (
-          <Text style={styles.outlineButtonText}>Choose file(s)</Text>
+          <Text style={styles.outlineButtonText}>{copy.chooseFiles}</Text>
         )}
       </Pressable>
 
@@ -589,12 +598,12 @@ export default function ProviderVerificationScreen() {
           <View style={styles.pendingCopy}>
             <Text style={styles.pendingName}>{document.asset.name}</Text>
             <Text style={styles.pendingType}>
-              {DOCUMENT_LABELS[document.documentType]}
-              {document.storagePath ? ' · uploaded, metadata needs retry' : ''}
+              {copy.documentTypes[document.documentType]}
+              {document.storagePath ? ` · ${copy.uploadedMetadataNeedsRetry}` : ''}
             </Text>
             <Text style={styles.pendingSize}>
               {document.asset.size === undefined
-                ? 'File size checked before upload'
+                ? copy.fileSizeChecked
                 : `${(document.asset.size / (1024 * 1024)).toFixed(2)} MB`}
             </Text>
           </View>
@@ -602,9 +611,9 @@ export default function ProviderVerificationScreen() {
             onPress={() => removePendingDocument(document.id)}
             disabled={uploading}
             accessibilityRole="button"
-            accessibilityLabel={`Remove ${document.asset.name}`}
+            accessibilityLabel={copy.removeDocument.replace('{name}', document.asset.name)}
           >
-            <Text style={styles.removeText}>Remove</Text>
+            <Text style={styles.removeText}>{copy.remove}</Text>
           </Pressable>
         </View>
       ))}
@@ -622,7 +631,7 @@ export default function ProviderVerificationScreen() {
 
       {!requiredDocumentsComplete && (
         <Text style={styles.validationHint}>
-          Select documents for every missing requirement to continue.
+          {copy.requiredDocumentsHint}
         </Text>
       )}
 
@@ -642,15 +651,12 @@ export default function ProviderVerificationScreen() {
           </View>
         ) : (
           <Text style={styles.buttonText}>
-            {requiredDocumentsComplete ? 'Submit for verification' : 'Complete required documents'}
+            {requiredDocumentsComplete ? copy.submitVerification : copy.completeRequirements}
           </Text>
         )}
       </Pressable>
 
-      <Text style={styles.footer}>
-        Your documents are stored privately and can only be reviewed by you and authorised NSOMEX
-        administrators.
-      </Text>
+      <Text style={styles.footer}>{copy.privateStorage}</Text>
     </ScrollView>
   );
 }

@@ -13,6 +13,7 @@ import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getTranslations } from '../../lib/translations';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
+import { InlineOptionList } from '../../components/InlineSelect';
 
 type Option = { id: string; name: string };
 type ProviderApplication = { id: string; provider_type: string };
@@ -57,7 +58,7 @@ function ChoiceList({
         <Text style={styles.chevron}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
       {expanded ? (
-        <View style={styles.options}>
+        <InlineOptionList style={styles.options}>
           {options.length ? (
             options.map((option) => (
               <Pressable key={option.id} style={styles.option} onPress={() => onSelect(option)}>
@@ -67,7 +68,7 @@ function ChoiceList({
           ) : (
             <Text style={styles.emptyOption}>{emptyMessage}</Text>
           )}
-        </View>
+        </InlineOptionList>
       ) : null}
     </View>
   );

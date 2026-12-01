@@ -28,6 +28,14 @@ type ProviderInfo = {
   active_services: number;
   profile_completion: number;
 };
+type MarketplaceAccess = {
+  free_launch_active: boolean;
+  payment_required: boolean;
+  launch_ends_at: string | null;
+  annual_fee_xaf: number;
+  subscription_status: string;
+  paid_until: string | null;
+};
 
 export default function ProviderDashboardScreen() {
   const params = useLocalSearchParams<{
@@ -43,6 +51,8 @@ export default function ProviderDashboardScreen() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [provider, setProvider] = useState<ProviderInfo | null>(null);
   const [providerProfiles, setProviderProfiles] = useState<ManagedProviderProfile[]>([]);
+  const [marketplaceAccess, setMarketplaceAccess] = useState<MarketplaceAccess | null>(null);
+  const [marketplaceAccessError, setMarketplaceAccessError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -79,7 +89,13 @@ export default function ProviderDashboardScreen() {
           .single();
         if (providerDetailsError) throw providerDetailsError;
 
-        const [notificationResult, serviceCountResult, areaCountResult, hoursCountResult] =
+        const [
+          notificationResult,
+          serviceCountResult,
+          areaCountResult,
+          hoursCountResult,
+          accessResult,
+        ] =
           await Promise.all([
             supabase
               .from('notifications')
@@ -101,11 +117,22 @@ export default function ProviderDashboardScreen() {
               .select('id', { count: 'exact', head: true })
               .eq('provider_id', providerProfile.provider_id)
               .eq('is_available', true),
+            supabase.rpc('get_my_provider_marketplace_access', {
+              p_provider_id: providerProfile.provider_id,
+            }),
           ]);
         if (notificationResult.error) throw notificationResult.error;
         if (serviceCountResult.error) throw serviceCountResult.error;
         if (areaCountResult.error) throw areaCountResult.error;
         if (hoursCountResult.error) throw hoursCountResult.error;
+        if (accessResult.error) {
+          setMarketplaceAccess(null);
+          setMarketplaceAccessError(copy.accessUnavailable);
+        } else {
+          const access = (accessResult.data ?? [])[0] as MarketplaceAccess | undefined;
+          setMarketplaceAccess(access ?? null);
+          setMarketplaceAccessError(access ? '' : copy.accessUnavailable);
+        }
 
         if (providerProfile.verification_status === 'verified') {
           const [summaryResult, confirmationResult] = await Promise.all([
@@ -156,7 +183,7 @@ export default function ProviderDashboardScreen() {
         setLoading(false);
       }
     },
-    [copy.dashboardError, copy.signInRequired],
+    [copy.accessUnavailable, copy.dashboardError, copy.signInRequired],
   );
 
   useFocusEffect(
@@ -275,6 +302,16 @@ export default function ProviderDashboardScreen() {
                 <Text style={styles.completion}>
                   {copy.profileCompletion.replace('{percent}', String(provider.profile_completion))}
                 </Text>
+              </View>
+            ) : null}
+            {marketplaceAccess?.free_launch_active ? (
+              <View style={styles.freeLaunchCard}>
+                <Text style={styles.freeLaunchTitle}>{copy.freeLaunchAccess}</Text>
+                <Text style={styles.freeLaunchNote}>{copy.noPaymentDuringLaunch}</Text>
+              </View>
+            ) : marketplaceAccessError ? (
+              <View style={styles.accessErrorCard}>
+                <Text style={styles.accessErrorText}>{marketplaceAccessError}</Text>
               </View>
             ) : null}
             {providerProfiles.length > 1 ? (
@@ -441,6 +478,25 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 14,
   },
+  freeLaunchCard: {
+    backgroundColor: '#E6F5F2',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#B9E4DC',
+    padding: 15,
+    marginBottom: 14,
+  },
+  freeLaunchTitle: { color: '#117E70', fontSize: 15, fontWeight: '900' },
+  freeLaunchNote: { color: '#385D5B', lineHeight: 19, marginTop: 5 },
+  accessErrorCard: {
+    backgroundColor: '#FFF8DD',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#F1DE9B',
+    padding: 13,
+    marginBottom: 14,
+  },
+  accessErrorText: { color: '#735315', lineHeight: 19 },
   welcomeTitle: { color: '#15251A', fontSize: 18, fontWeight: '900' },
   welcomeStatus: { color: '#16804A', fontSize: 13, fontWeight: '700', marginTop: 8 },
   completion: { color: '#536358', fontSize: 13, marginTop: 7 },

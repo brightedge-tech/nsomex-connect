@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -9,10 +9,12 @@ import {
   View,
 } from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { getTranslations } from '../../lib/translations';
 import { getLocalDateString } from '../../lib/dateTime';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
+import { createMarketplaceInquiryId, startMarketplaceInquiry } from '../../lib/marketplace';
 
 type ProviderProfile = {
   provider_id: string;
@@ -108,6 +110,7 @@ type Cursor = { createdAt: string; id: string };
 const reviewPageSize = 10;
 
 export default function ProviderDetailScreen() {
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string | string[]; language?: string | string[] }>();
   const providerId = Array.isArray(params.id) ? params.id[0] : params.id;
   const languageParam = Array.isArray(params.language) ? params.language[0] : params.language;
@@ -130,6 +133,12 @@ export default function ProviderDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [portfolioError, setPortfolioError] = useState(false);
+  const [favoriteId, setFavoriteId] = useState<string | null>(null);
+  const [favoriteServiceIds, setFavoriteServiceIds] = useState<Record<string, string>>({});
+  const [savingFavorite, setSavingFavorite] = useState(false);
+  const [savingServiceId, setSavingServiceId] = useState('');
+  const [contactingInquiry, setContactingInquiry] = useState(false);
+  const inquiryInFlight = useRef(false);
 
   const loadProvider = useCallback(async () => {
     setLoading(true);
@@ -242,6 +251,20 @@ export default function ProviderDetailScreen() {
       if (!profileResult.data) throw new Error(copy.loadError);
 
       const profileData = profileResult.data as ProviderProfile;
+      const { data: authResult, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (authResult.user) {
+        const { data: favorite, error: favoriteError } = await supabase
+          .from('favorites')
+          .select('id')
+          .eq('user_id', authResult.user.id)
+          .eq('provider_id', providerId)
+          .maybeSingle();
+        if (favoriteError) throw favoriteError;
+        setFavoriteId(favorite?.id ?? null);
+      } else {
+        setFavoriteId(null);
+      }
       const { data: logoResult, error: logoError } = profileData.logo_path
         ? await supabase.storage
             .from('marketplace-images')
@@ -277,6 +300,25 @@ export default function ProviderDetailScreen() {
           estimated_duration_minutes: row.estimated_duration_minutes as number | null,
         };
       });
+      const serviceFavoriteResult =
+        authResult.user && serviceData.length
+          ? await supabase
+              .from('favorites')
+              .select('id, service_id')
+              .eq('user_id', authResult.user.id)
+              .in(
+                'service_id',
+                serviceData.map((service) => service.service_id),
+              )
+          : { data: [], error: null };
+      if (serviceFavoriteResult.error) throw serviceFavoriteResult.error;
+      setFavoriteServiceIds(
+        Object.fromEntries(
+          (serviceFavoriteResult.data ?? []).flatMap((favorite) =>
+            favorite.service_id ? [[favorite.service_id, favorite.id]] : [],
+          ),
+        ),
+      );
 
       const rawReviews = (reviewResult.data ?? []) as Review[];
       const hasMore = rawReviews.length > reviewPageSize;
@@ -489,7 +531,159 @@ export default function ProviderDetailScreen() {
         providerName: profile?.professional_name,
         language,
       },
-    } as Href);
+    } as unknown as Href);
+  }
+
+  async function toggleProviderFavorite() {
+    if (!profile || savingFavorite) return;
+    setSavingFavorite(true);
+    setError('');
+    try {
+      const { data: auth, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!auth.user) {
+        router.push({
+          pathname: '/account',
+          params: {
+            role: 'customer',
+            mode: 'login',
+            language,
+            returnTo: `/providers/${profile.provider_id}`,
+          },
+        } as unknown as Href);
+        return;
+      }
+
+      if (favoriteId) {
+        const { error: deleteError } = await supabase
+          .from('favorites')
+          .delete()
+          .eq('id', favoriteId);
+        if (deleteError) throw deleteError;
+        setFavoriteId(null);
+      } else {
+        const { data, error: insertError } = await supabase
+          .from('favorites')
+          .insert({ user_id: auth.user.id, provider_id: profile.provider_id })
+          .select('id')
+          .single();
+        if (insertError) throw insertError;
+        setFavoriteId(data.id);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.saveProviderError);
+    } finally {
+      setSavingFavorite(false);
+    }
+  }
+
+  async function toggleServiceFavorite(service: ProviderService) {
+    if (savingServiceId) return;
+    setSavingServiceId(service.service_id);
+    setError('');
+    try {
+      const { data: auth, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!auth.user) {
+        router.push({
+          pathname: '/account',
+          params: {
+            role: 'customer',
+            mode: 'login',
+            language,
+            returnTo: `/providers/${providerId}`,
+          },
+        } as unknown as Href);
+        return;
+      }
+      const existingId = favoriteServiceIds[service.service_id];
+      if (existingId) {
+        const { error: deleteError } = await supabase
+          .from('favorites')
+          .delete()
+          .eq('id', existingId);
+        if (deleteError) throw deleteError;
+        setFavoriteServiceIds((current) => {
+          const next = { ...current };
+          delete next[service.service_id];
+          return next;
+        });
+      } else {
+        const { data, error: insertError } = await supabase
+          .from('favorites')
+          .insert({ user_id: auth.user.id, service_id: service.service_id })
+          .select('id')
+          .single();
+        if (insertError) throw insertError;
+        setFavoriteServiceIds((current) => ({ ...current, [service.service_id]: data.id }));
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.saveProviderError);
+    } finally {
+      setSavingServiceId('');
+    }
+  }
+
+  async function enquireAboutListing(item: MarketplaceItem, type: 'product' | 'restaurant') {
+    if (!profile || inquiryInFlight.current) return;
+    inquiryInFlight.current = true;
+    setContactingInquiry(true);
+    setError('');
+    try {
+      const { data: auth, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!auth.user) {
+        router.push({
+          pathname: '/account',
+          params: {
+            role: 'customer',
+            mode: 'login',
+            language,
+            returnTo: `/providers/${profile.provider_id}`,
+          },
+        } as unknown as Href);
+        return;
+      }
+      const message = copy.enquiryMessage.replace('{item}', item.name);
+      const conversationId = await startMarketplaceInquiry(
+        type === 'product'
+          ? {
+              id: createMarketplaceInquiryId(),
+              providerId: profile.provider_id,
+              type,
+              productId: item.id,
+              message,
+            }
+          : {
+              id: createMarketplaceInquiryId(),
+              providerId: profile.provider_id,
+              type,
+              menuItemId: item.id,
+              message,
+            },
+      );
+      router.push({
+        pathname: '/messages/[conversationId]',
+        params: { conversationId, language },
+      } as Href);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.loadError);
+    } finally {
+      inquiryInFlight.current = false;
+      setContactingInquiry(false);
+    }
+  }
+
+  function openTransportRequest() {
+    if (!profile) return;
+    router.push({
+      pathname: '/transport-request',
+      params: {
+        providerId: profile.provider_id,
+        providerName: profile.professional_name,
+        language,
+      },
+    } as unknown as Href);
   }
 
   const dayNames = getTranslations(language).providerProfile.days;
@@ -497,7 +691,7 @@ export default function ProviderDetailScreen() {
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
         <View style={styles.headerTop}>
           <Pressable onPress={() => router.back()} accessibilityRole="button">
             <Text style={styles.back}>‹ {getTranslations(language).back}</Text>
@@ -592,13 +786,37 @@ export default function ProviderDetailScreen() {
               {profile.description ? (
                 <Text style={styles.description}>{profile.description}</Text>
               ) : null}
+              <Pressable
+                style={[styles.favoriteButton, savingFavorite && styles.disabled]}
+                onPress={() => void toggleProviderFavorite()}
+                disabled={savingFavorite}
+                accessibilityRole="button"
+              >
+                {savingFavorite ? (
+                  <ActivityIndicator color="#119B89" />
+                ) : (
+                  <Text style={styles.favoriteText}>
+                    {favoriteId ? copy.savedProvider : copy.saveProvider}
+                  </Text>
+                )}
+              </Pressable>
             </View>
 
             {profile.provider_type === 'business' ? (
               <Section title={copy.products}>
                 {products.length ? (
                   products.map((item) => (
-                    <View key={item.id} style={styles.marketplaceItem}>
+                    <Pressable
+                      key={item.id}
+                      style={styles.marketplaceItem}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/products/[id]',
+                          params: { id: item.id, language },
+                        } as unknown as Href)
+                      }
+                      accessibilityRole="button"
+                    >
                       {item.image_urls[0] ? (
                         <Image
                           source={{ uri: item.image_urls[0] }}
@@ -615,7 +833,7 @@ export default function ProviderDetailScreen() {
                           <Text style={styles.muted}>{copy.stockOut}</Text>
                         ) : null}
                       </View>
-                    </View>
+                    </Pressable>
                   ))
                 ) : (
                   <Text style={styles.muted}>{copy.noCatalogItems}</Text>
@@ -645,6 +863,15 @@ export default function ProviderDetailScreen() {
                         <Text style={styles.marketplaceItemPrice}>{getListingPrice(item)}</Text>
                         {item.availability === 'unavailable' ? (
                           <Text style={styles.muted}>{copy.unavailableItem}</Text>
+                        ) : null}
+                        {item.availability !== 'unavailable' ? (
+                          <Pressable
+                            style={styles.requestButton}
+                            onPress={() => void enquireAboutListing(item, 'restaurant')}
+                            disabled={contactingInquiry}
+                          >
+                            <Text style={styles.requestButtonText}>{copy.enquireMenuItem}</Text>
+                          </Pressable>
                         ) : null}
                       </View>
                     </View>
@@ -683,6 +910,9 @@ export default function ProviderDetailScreen() {
                     pricing_type: transportInfo.pricing_type,
                   })}
                 </Text>
+                <Pressable style={styles.requestButton} onPress={openTransportRequest}>
+                  <Text style={styles.requestButtonText}>{copy.requestTransport}</Text>
+                </Pressable>
               </Section>
             ) : null}
 
@@ -754,6 +984,21 @@ export default function ProviderDetailScreen() {
                     ) : null}
                     <Pressable style={styles.requestButton} onPress={() => openRequest(service)}>
                       <Text style={styles.requestButtonText}>{copy.requestService}</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.serviceFavoriteButton}
+                      onPress={() => void toggleServiceFavorite(service)}
+                      disabled={savingServiceId === service.service_id}
+                    >
+                      {savingServiceId === service.service_id ? (
+                        <ActivityIndicator color="#119B89" />
+                      ) : (
+                        <Text style={styles.serviceFavoriteText}>
+                          {favoriteServiceIds[service.service_id]
+                            ? copy.savedService
+                            : copy.saveService}
+                        </Text>
+                      )}
                     </Pressable>
                   </View>
                 ))
@@ -894,7 +1139,6 @@ function Section({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F8F5' },
   header: {
-    paddingTop: 54,
     paddingHorizontal: 20,
     paddingBottom: 17,
     backgroundColor: '#FFFFFF',
@@ -928,6 +1172,17 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 20,
   },
+  favoriteButton: {
+    minHeight: 40,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#119B89',
+    borderRadius: 9,
+    paddingHorizontal: 13,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  favoriteText: { color: '#119B89', fontWeight: '800', fontSize: 12 },
   coverImage: { width: '100%', height: 140, borderRadius: 12, marginBottom: 14 },
   avatar: { width: 92, height: 92, borderRadius: 46, backgroundColor: '#EAF6EE' },
   avatarFallback: {
@@ -1018,6 +1273,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   requestButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  serviceFavoriteButton: {
+    alignSelf: 'flex-start',
+    marginTop: 9,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  serviceFavoriteText: { color: '#119B89', fontSize: 12, fontWeight: '800' },
   hourRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

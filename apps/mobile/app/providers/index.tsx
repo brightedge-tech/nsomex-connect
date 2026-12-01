@@ -10,8 +10,10 @@ import {
   View,
 } from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
+import { InlineOptionList } from '../../components/InlineSelect';
 
 type Option = { id: string; name: string };
 type Profession = Option & { category_id: string };
@@ -83,7 +85,7 @@ function ChoiceField({
         <Text style={styles.chevron}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
       {expanded ? (
-        <View style={styles.options}>
+        <InlineOptionList style={styles.options}>
           <Pressable style={styles.option} onPress={() => onSelect(null)}>
             <Text style={styles.optionText}>{allLabel}</Text>
           </Pressable>
@@ -92,13 +94,14 @@ function ChoiceField({
               <Text style={styles.optionText}>{option.name}</Text>
             </Pressable>
           ))}
-        </View>
+        </InlineOptionList>
       ) : null}
     </View>
   );
 }
 
 export default function ProviderDiscoveryScreen() {
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     language?: string | string[];
     categoryId?: string | string[];
@@ -172,7 +175,7 @@ export default function ProviderDiscoveryScreen() {
         supabase
           .from('service_categories')
           .select('id, name')
-          .eq('marketplace_type', 'service_provider')
+          .eq('marketplace_type', providerType ?? 'service_provider')
           .eq('is_active', true)
           .order('name')
           .limit(500),
@@ -219,7 +222,7 @@ export default function ProviderDiscoveryScreen() {
     } finally {
       setLoadingOptions(false);
     }
-  }, [copy.loadError]);
+  }, [copy.loadError, providerType]);
 
   useEffect(() => {
     let active = true;
@@ -468,7 +471,7 @@ export default function ProviderDiscoveryScreen() {
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
         <View style={styles.headerTop}>
           <Pressable onPress={() => router.back()} accessibilityRole="button">
             <Text style={styles.back}>‹ {getTranslations(language).back}</Text>
@@ -771,7 +774,6 @@ export default function ProviderDiscoveryScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F8F5' },
   header: {
-    paddingTop: 54,
     paddingHorizontal: 20,
     paddingBottom: 17,
     backgroundColor: '#FFFFFF',

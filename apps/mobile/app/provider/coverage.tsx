@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { resolveActiveProviderProfileId } from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
+import { InlineOptionList } from '../../components/InlineSelect';
 
 type Option = { id: string; name: string };
 type Area = { id: string; city_id: string; label: string };
@@ -247,7 +248,7 @@ export default function ProviderCoverageScreen() {
           <Text style={styles.chevron}>{isExpanded ? '⌃' : '⌄'}</Text>
         </Pressable>
         {isExpanded ? (
-          <View style={styles.options}>
+          <InlineOptionList style={styles.options}>
             {options.length ? (
               options.map((option) => (
                 <Pressable
@@ -267,7 +268,7 @@ export default function ProviderCoverageScreen() {
             ) : (
               <Text style={styles.muted}>{emptyMessage}</Text>
             )}
-          </View>
+          </InlineOptionList>
         ) : null}
       </View>
     );

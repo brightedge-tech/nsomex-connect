@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState, type ReactNode, type StyleProp, type ViewStyle } from 'react';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 export type InlineSelectOption = { value: string; label: string };
 
@@ -10,6 +10,29 @@ type Props = {
   onChange: (value: string) => void;
   placeholder: string;
 };
+
+export function InlineOptionList({
+  children,
+  style,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  useEffect(() => {
+    Keyboard.dismiss();
+  }, []);
+
+  return (
+    <ScrollView
+      style={[styles.options, style]}
+      nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator
+    >
+      {children}
+    </ScrollView>
+  );
+}
 
 export default function InlineSelect({ label, value, options, onChange, placeholder }: Props) {
   const [expanded, setExpanded] = useState(false);
@@ -30,7 +53,7 @@ export default function InlineSelect({ label, value, options, onChange, placehol
         <Text style={styles.chevron}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
       {expanded ? (
-        <View style={styles.options}>
+        <InlineOptionList>
           {options.map((option) => (
             <Pressable
               key={option.value}
@@ -47,7 +70,7 @@ export default function InlineSelect({ label, value, options, onChange, placehol
               </Text>
             </Pressable>
           ))}
-        </View>
+        </InlineOptionList>
       ) : null}
     </View>
   );
@@ -76,7 +99,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     backgroundColor: '#FFFFFF',
     marginTop: 5,
-    overflow: 'hidden',
+    maxHeight: 200,
   },
   option: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 11 },
   optionSelected: { backgroundColor: '#EAF6EE' },

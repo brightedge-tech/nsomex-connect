@@ -15,6 +15,7 @@ import { supabase } from '../../lib/supabase';
 import { startConversationAndNavigate } from '../../lib/messaging';
 import { appendQueryParams } from '../../lib/auth';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
+import { InlineOptionList } from '../../components/InlineSelect';
 
 type SelectionOption = { id: string; name: string };
 type PickerName = 'service' | 'country' | 'region' | 'city';
@@ -81,7 +82,7 @@ function SelectionField({
         <Text style={styles.selectorChevron}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
       {expanded ? (
-        <View style={styles.options}>
+        <InlineOptionList style={styles.options}>
           {options.length ? (
             options.map((option) => (
               <Pressable
@@ -96,7 +97,7 @@ function SelectionField({
           ) : (
             <Text style={styles.emptyOption}>{emptyMessage}</Text>
           )}
-        </View>
+        </InlineOptionList>
       ) : null}
     </View>
   );
@@ -873,6 +874,7 @@ const styles = StyleSheet.create({
   selectorChevron: { color: '#16804A', fontSize: 18, fontWeight: '800', marginLeft: 10 },
   options: {
     marginTop: 5,
+    maxHeight: 220,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#DDE7DF',

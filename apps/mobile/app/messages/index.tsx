@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
 
@@ -22,6 +23,7 @@ type Cursor = { updatedAt: string; id: string };
 const pageSize = 25;
 
 export default function MessageInboxScreen() {
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ language?: string }>();
   const [language, setLanguage] = useState<Language>(resolveLanguage(params.language));
   const copy = getTranslations(language).messaging;
@@ -109,7 +111,7 @@ export default function MessageInboxScreen() {
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
         <View style={styles.headerTop}>
           <Pressable onPress={() => router.back()} accessibilityRole="button">
             <Text style={styles.back}>‹ {getTranslations(language).back}</Text>
@@ -183,7 +185,11 @@ export default function MessageInboxScreen() {
                 <Text style={styles.service} numberOfLines={1}>
                   {conversation.service_name || copy.conversation}
                   {' · '}
-                  {conversation.booking_id ? copy.booking : copy.serviceRequest}
+                  {conversation.booking_id
+                    ? copy.booking
+                    : conversation.request_id
+                      ? copy.serviceRequest
+                      : copy.marketplaceInquiry}
                 </Text>
                 <Text style={styles.preview} numberOfLines={2}>
                   {conversation.latest_message_text || copy.noMessages}
@@ -221,7 +227,6 @@ export default function MessageInboxScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F8F5' },
   header: {
-    paddingTop: 54,
     paddingHorizontal: 20,
     paddingBottom: 17,
     backgroundColor: '#FFFFFF',

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,15 +12,21 @@ import {
   View,
 } from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import * as DocumentPicker from 'expo-document-picker';
 import { supabase } from '../../lib/supabase';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
+import { createMarketplaceInquiryId } from '../../lib/marketplace';
+import { uploadImageWithProgress, type StorageImageAsset } from '../../lib/storageUpload';
 
 type Message = {
   id: string;
   conversation_id: string;
   sender_id: string;
   message_text: string | null;
+  attachment_url: string | null;
+  attachment_signed_url?: string;
   read_at: string | null;
   created_at: string;
 };
@@ -30,7 +37,8 @@ type ConversationRow = {
 };
 type Cursor = { createdAt: string; id: string };
 const pageSize = 40;
-const messageColumns = 'id, conversation_id, sender_id, message_text, read_at, created_at';
+const messageColumns =
+  'id, conversation_id, sender_id, message_text, attachment_url, read_at, created_at';
 
 function firstParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
@@ -46,6 +54,7 @@ function mergeMessages(current: Message[], additions: Message[]) {
 }
 
 export default function ConversationScreen() {
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     conversationId?: string | string[];
     language?: string | string[];
@@ -62,12 +71,24 @@ export default function ConversationScreen() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [sending, setSending] = useState(false);
   const [draft, setDraft] = useState('');
+  const [selectedImage, setSelectedImage] = useState<StorageImageAsset | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState('');
   const [sendError, setSendError] = useState(false);
   const [connected, setConnected] = useState(false);
   const [reconnectKey, setReconnectKey] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
   const scrollToBottomRef = useRef(false);
+  const pendingMessageId = useRef<string | null>(null);
+
+  async function signMessage(message: Message): Promise<Message> {
+    if (!message.attachment_url) return message;
+    const { data, error: signedError } = await supabase.storage
+      .from('chat-attachments')
+      .createSignedUrl(message.attachment_url, 15 * 60);
+    if (signedError) throw signedError;
+    return { ...message, attachment_signed_url: data.signedUrl };
+  }
 
   const markConversationRead = useCallback(
     async (currentConversationId: string, currentUserId: string) => {
@@ -122,7 +143,7 @@ export default function ConversationScreen() {
 
       const page = (data ?? []) as Message[];
       const more = page.length > pageSize;
-      const visible = page.slice(0, pageSize).reverse();
+      const visible = await Promise.all(page.slice(0, pageSize).reverse().map(signMessage));
       setConversation(row as ConversationRow);
       scrollToBottomRef.current = true;
       setMessages(visible);
@@ -168,9 +189,9 @@ export default function ConversationScreen() {
             .select(messageColumns)
             .eq('id', row.id)
             .maybeSingle()
-            .then(({ data, error: queryError }) => {
+            .then(async ({ data, error: queryError }) => {
               if (!active || queryError || !data) return;
-              const nextMessage = data as Message;
+              const nextMessage = await signMessage(data as Message);
               scrollToBottomRef.current = true;
               setMessages((current) => mergeMessages(current, [nextMessage]));
               if (
@@ -180,6 +201,9 @@ export default function ConversationScreen() {
               ) {
                 void markConversationRead(conversationId, userId);
               }
+            })
+            .then(undefined, () => {
+              if (active) setError(copy.attachmentError);
             });
         },
       )
@@ -192,7 +216,14 @@ export default function ConversationScreen() {
       setConnected(false);
       void supabase.removeChannel(channel);
     };
-  }, [conversation, conversationId, markConversationRead, reconnectKey, userId]);
+  }, [
+    conversation,
+    conversationId,
+    copy.attachmentError,
+    markConversationRead,
+    reconnectKey,
+    userId,
+  ]);
 
   useEffect(() => {
     if (!scrollToBottomRef.current) return;
@@ -219,7 +250,7 @@ export default function ConversationScreen() {
 
       const page = (data ?? []) as Message[];
       const more = page.length > pageSize;
-      const visible = page.slice(0, pageSize).reverse();
+      const visible = await Promise.all(page.slice(0, pageSize).reverse().map(signMessage));
       scrollToBottomRef.current = false;
       setMessages((current) => mergeMessages(visible, current));
       setHasOlder(more);
@@ -236,7 +267,7 @@ export default function ConversationScreen() {
   async function sendMessage() {
     const text = draft.trim();
     if (!conversationId || !userId || sending) return;
-    if (!text) {
+    if (!text && !selectedImage) {
       setError(copy.invalidMessage);
       return;
     }
@@ -249,24 +280,113 @@ export default function ConversationScreen() {
     setSendError(false);
     setError('');
     try {
+      const messageId = (pendingMessageId.current ??= createMarketplaceInquiryId());
+      let attachmentPath: string | null = null;
+      if (selectedImage) {
+        const extension =
+          selectedImage.mimeType === 'image/png'
+            ? 'png'
+            : selectedImage.mimeType === 'image/webp'
+              ? 'webp'
+              : 'jpg';
+        attachmentPath = `${conversationId}/${userId}/${messageId}.${extension}`;
+        try {
+          await uploadImageWithProgress(
+            'chat-attachments',
+            attachmentPath,
+            selectedImage,
+            setUploadProgress,
+          );
+        } catch (uploadError) {
+          const { data: existingObject, error: verifyError } = await supabase.storage
+            .from('chat-attachments')
+            .createSignedUrl(attachmentPath, 60);
+          if (verifyError || !existingObject) throw uploadError;
+        }
+      }
+
       const { data, error: insertError } = await supabase
         .from('messages')
         .insert({
+          id: messageId,
           conversation_id: conversationId,
           sender_id: userId,
-          message_text: text,
+          message_text: text || null,
+          attachment_url: attachmentPath,
         })
         .select(messageColumns)
-        .single();
-      if (insertError) throw insertError;
+        .maybeSingle();
+      let savedMessage = data as Message | null;
+      if (insertError?.code === '23505') {
+        const { data: existing, error: existingError } = await supabase
+          .from('messages')
+          .select(messageColumns)
+          .eq('id', messageId)
+          .maybeSingle();
+        if (existingError) throw existingError;
+        const existingMessage = existing as Message | null;
+        if (
+          !existingMessage ||
+          existingMessage.conversation_id !== conversationId ||
+          existingMessage.sender_id !== userId ||
+          existingMessage.message_text !== (text || null) ||
+          existingMessage.attachment_url !== attachmentPath
+        ) {
+          throw insertError;
+        }
+        savedMessage = existingMessage;
+      } else if (insertError) {
+        throw insertError;
+      }
+      if (!savedMessage) throw new Error(copy.sendError);
+      if (selectedImage && attachmentPath) {
+        savedMessage = {
+          ...savedMessage,
+          attachment_signed_url: selectedImage.uri,
+        };
+      }
       scrollToBottomRef.current = true;
-      setMessages((current) => mergeMessages(current, [data as Message]));
+      setMessages((current) => mergeMessages(current, [savedMessage as Message]));
       setDraft('');
+      setSelectedImage(null);
+      setUploadProgress(0);
+      pendingMessageId.current = null;
     } catch {
       setSendError(true);
-      setError(copy.sendError);
+      setError(selectedImage ? copy.attachmentError : copy.sendError);
     } finally {
       setSending(false);
+    }
+  }
+
+  async function chooseImage() {
+    setError('');
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['image/jpeg', 'image/png', 'image/webp'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (
+        !asset ||
+        !['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType ?? '') ||
+        (asset.size !== undefined && asset.size > 20 * 1024 * 1024)
+      ) {
+        setError(copy.invalidAttachment);
+        return;
+      }
+      setSelectedImage({
+        uri: asset.uri,
+        name: asset.name,
+        mimeType: asset.mimeType,
+        size: asset.size,
+      });
+      pendingMessageId.current = null;
+      setUploadProgress(0);
+    } catch {
+      setError(copy.invalidAttachment);
     }
   }
 
@@ -281,7 +401,7 @@ export default function ConversationScreen() {
     ? copy.booking
     : conversation?.request_id
       ? copy.serviceRequest
-      : copy.conversation;
+      : copy.marketplaceInquiry;
 
   return (
     <KeyboardAvoidingView
@@ -290,7 +410,7 @@ export default function ConversationScreen() {
       keyboardVerticalOffset={Platform.OS === 'ios' ? 16 : 0}
     >
       <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
         <View style={styles.headerTop}>
           <Pressable onPress={() => router.back()} accessibilityRole="button">
             <Text style={styles.back}>‹ {getTranslations(language).back}</Text>
@@ -380,9 +500,18 @@ export default function ConversationScreen() {
                   style={[styles.messageRow, own ? styles.messageRowOwn : styles.messageRowOther]}
                 >
                   <View style={[styles.bubble, own ? styles.bubbleOwn : styles.bubbleOther]}>
-                    <Text style={[styles.messageText, own && styles.messageTextOwn]}>
-                      {message.message_text}
-                    </Text>
+                    {message.attachment_signed_url ? (
+                      <Image
+                        source={{ uri: message.attachment_signed_url }}
+                        style={styles.attachmentImage}
+                        accessibilityLabel={copy.attachImage}
+                      />
+                    ) : null}
+                    {message.message_text ? (
+                      <Text style={[styles.messageText, own && styles.messageTextOwn]}>
+                        {message.message_text}
+                      </Text>
+                    ) : null}
                     <Text style={[styles.messageTime, own && styles.messageTimeOwn]}>
                       {formatTime(message.created_at)}
                     </Text>
@@ -396,11 +525,48 @@ export default function ConversationScreen() {
               );
             })}
           </ScrollView>
+          {selectedImage ? (
+            <View style={styles.attachmentPreview}>
+              <Image source={{ uri: selectedImage.uri }} style={styles.previewImage} />
+              <View style={styles.previewCopy}>
+                <Text style={styles.previewName} numberOfLines={1}>
+                  {selectedImage.name ?? copy.attachImage}
+                </Text>
+                {sending ? (
+                  <Text style={styles.uploadProgress}>
+                    {copy.uploadProgress.replace('{progress}', String(uploadProgress))}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={() => {
+                  setSelectedImage(null);
+                  setUploadProgress(0);
+                  pendingMessageId.current = null;
+                }}
+                disabled={sending}
+                accessibilityRole="button"
+                accessibilityLabel={copy.removeAttachment}
+              >
+                <Text style={styles.removeAttachment}>×</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <View style={styles.composer}>
+            <Pressable
+              style={[styles.attachButton, sending && styles.disabled]}
+              onPress={() => void chooseImage()}
+              disabled={sending}
+              accessibilityRole="button"
+              accessibilityLabel={copy.attachImage}
+            >
+              <Text style={styles.attachText}>＋</Text>
+            </Pressable>
             <TextInput
               style={styles.input}
               value={draft}
               onChangeText={(value) => {
+                if (value !== draft) pendingMessageId.current = null;
                 setDraft(value);
                 setSendError(false);
                 setError('');
@@ -414,9 +580,12 @@ export default function ConversationScreen() {
               accessibilityLabel={copy.messagePlaceholder}
             />
             <Pressable
-              style={[styles.sendButton, (sending || !draft.trim()) && styles.disabled]}
+              style={[
+                styles.sendButton,
+                (sending || (!draft.trim() && !selectedImage)) && styles.disabled,
+              ]}
               onPress={() => void sendMessage()}
-              disabled={sending || !draft.trim()}
+              disabled={sending || (!draft.trim() && !selectedImage)}
               accessibilityRole="button"
             >
               {sending ? (
@@ -438,7 +607,6 @@ export default function ConversationScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F8F5' },
   header: {
-    paddingTop: 54,
     paddingHorizontal: 20,
     paddingBottom: 14,
     backgroundColor: '#FFFFFF',
@@ -491,6 +659,13 @@ const styles = StyleSheet.create({
   messageTime: { color: '#89958B', fontSize: 10, marginTop: 6, textAlign: 'right' },
   messageTimeOwn: { color: '#D7F0DF' },
   receipt: { color: '#D7F0DF', fontSize: 10, textAlign: 'right', marginTop: 2 },
+  attachmentImage: {
+    width: 220,
+    height: 190,
+    borderRadius: 10,
+    marginBottom: 5,
+    backgroundColor: '#E8EFF0',
+  },
   empty: { color: '#66736A', textAlign: 'center', marginTop: 50 },
   olderButton: {
     alignSelf: 'center',
@@ -512,6 +687,31 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#E5ECE6',
   },
+  attachButton: {
+    width: 42,
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#119B89',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachText: { color: '#119B89', fontSize: 25, fontWeight: '700', lineHeight: 29 },
+  attachmentPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E5ECE6',
+  },
+  previewImage: { width: 42, height: 42, borderRadius: 7 },
+  previewCopy: { flex: 1 },
+  previewName: { color: '#17354A', fontSize: 12, fontWeight: '700' },
+  uploadProgress: { color: '#119B89', fontSize: 10, marginTop: 3 },
+  removeAttachment: { color: '#9E3030', fontSize: 24, fontWeight: '800', paddingHorizontal: 6 },
   input: {
     flex: 1,
     maxHeight: 120,
