@@ -123,7 +123,7 @@ RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
-AS $$
+AS $function$
 DECLARE
   v_user_id uuid := auth.uid();
   v_customer_id uuid;
@@ -308,7 +308,7 @@ BEGIN
 
   RETURN v_conversation_id;
 END;
-$$;
+$function$;
 
 REVOKE ALL ON FUNCTION public.start_marketplace_inquiry(
   uuid, uuid, text, text, uuid, uuid, text, double precision, double precision,
@@ -356,7 +356,7 @@ RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
-AS $$
+AS $function$
 BEGIN
   INSERT INTO public.notifications (
     user_id,
@@ -385,7 +385,7 @@ BEGIN
 
   RETURN NEW;
 END;
-$$;
+$function$;
 
 REVOKE ALL ON FUNCTION private.notify_new_message() FROM PUBLIC, anon, authenticated;
 
