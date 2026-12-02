@@ -271,7 +271,7 @@ BEGIN
      OR v_existing.conversation_id IS DISTINCT FROM v_conversation_id
      OR v_existing.inquiry_type IS DISTINCT FROM p_inquiry_type
      OR v_existing.transport_kind IS DISTINCT FROM
-        CASE WHEN p_inquiry_type = 'transport' THEN p_transport_kind ELSE NULL END
+        (CASE WHEN p_inquiry_type = 'transport' THEN p_transport_kind ELSE NULL END)
      OR v_existing.product_id IS DISTINCT FROM p_product_id
      OR v_existing.menu_item_id IS DISTINCT FROM p_menu_item_id
      OR v_existing.pickup_location IS DISTINCT FROM nullif(btrim(p_pickup_location), '')
@@ -293,15 +293,15 @@ BEGIN
   VALUES (p_inquiry_id, v_conversation_id, v_user_id, btrim(p_initial_message))
   ON CONFLICT (id) DO NOTHING;
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.messages AS message
-    WHERE message.id = p_inquiry_id
-      AND message.conversation_id = v_conversation_id
-      AND message.sender_id = v_user_id
-      AND message.message_text = btrim(p_initial_message)
-      AND message.attachment_url IS NULL
-  ) THEN
+  PERFORM 1
+  FROM public.messages AS message
+  WHERE message.id = p_inquiry_id
+    AND message.conversation_id = v_conversation_id
+    AND message.sender_id = v_user_id
+    AND message.message_text = btrim(p_initial_message)
+    AND message.attachment_url IS NULL;
+
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Inquiry message id was already used for a different message'
       USING ERRCODE = '23505';
   END IF;
