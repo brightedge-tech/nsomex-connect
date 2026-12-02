@@ -582,12 +582,8 @@ export default function ProfileScreen() {
       const { error: signOutError } = await supabase.auth.signOut();
       if (signOutError) throw signOutError;
       router.replace({
-        pathname: '/account',
-        params: {
-          role: isProfessionalAccount ? 'provider' : 'customer',
-          mode: 'login',
-          language,
-        },
+        pathname: '/',
+        params: { language },
       } as Href);
       Alert.alert(
         getTranslations(language).account.signOut,
