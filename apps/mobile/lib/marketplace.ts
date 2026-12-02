@@ -1,5 +1,103 @@
 import { supabase } from './supabase';
 
+export type MarketplaceProviderType =
+  | 'business'
+  | 'restaurant'
+  | 'service_provider'
+  | 'transportation';
+
+export type PromotionEventType = 'impression' | 'profile_click' | 'business_click';
+
+export type SponsoredProvider = {
+  provider_id: string;
+  professional_name: string;
+  description: string | null;
+  years_experience: number;
+  avatar_url: string | null;
+  availability_status: 'available' | 'unavailable' | 'busy';
+  service_mode: string;
+  created_at: string;
+  profession_names: string[];
+  service_area_labels: string[];
+  verification_status: 'pending' | 'under_review' | 'verified' | 'rejected' | 'suspended';
+  provider_type: MarketplaceProviderType;
+  category_id: string | null;
+  category_name: string | null;
+  logo_path: string | null;
+  cover_image_path: string | null;
+  campaign_id: string;
+  placement_key: string;
+  sponsored: true;
+  priority: number;
+};
+
+export async function getSponsoredMarketplaceProviders({
+  providerType,
+  placementKey,
+  search = null,
+  categoryId = null,
+  pageSize = 5,
+  language = 'en',
+  countryId = null,
+  regionId = null,
+  cityId = null,
+  availableOnly = false,
+}: {
+  providerType: MarketplaceProviderType;
+  placementKey: string;
+  search?: string | null;
+  categoryId?: string | null;
+  pageSize?: number;
+  language?: 'en' | 'fr';
+  countryId?: string | null;
+  regionId?: string | null;
+  cityId?: string | null;
+  availableOnly?: boolean;
+}): Promise<SponsoredProvider[]> {
+  const { data, error } = await supabase.rpc('get_sponsored_marketplace_providers', {
+    p_provider_type: providerType,
+    p_placement_key: placementKey,
+    p_search: search,
+    p_category_id: categoryId,
+    p_page_size: pageSize,
+    p_language: language,
+    p_country_id: countryId,
+    p_region_id: regionId,
+    p_city_id: cityId,
+    p_available_only: availableOnly,
+  });
+  if (error) throw error;
+  return (data ?? []) as SponsoredProvider[];
+}
+
+export async function recordPromotionEvent(
+  provider: Pick<SponsoredProvider, 'campaign_id' | 'placement_key'>,
+  eventType: PromotionEventType,
+) {
+  const { error } = await supabase.rpc('record_promotion_event', {
+    p_campaign_id: provider.campaign_id,
+    p_placement_key: provider.placement_key,
+    p_event_type: eventType,
+  });
+  if (error) throw error;
+}
+
+export function mergeSponsoredProviders<T extends { provider_id: string }>(
+  sponsored: T[],
+  organic: T[],
+  limit: number,
+): T[] {
+  const result: T[] = [];
+  const seen = new Set<string>();
+  for (const provider of [...sponsored, ...organic]) {
+    if (seen.has(provider.provider_id)) continue;
+    seen.add(provider.provider_id);
+    result.push(provider);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
 export type MarketplaceInquiry =
   | {
       id: string;

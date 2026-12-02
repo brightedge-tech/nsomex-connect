@@ -16,6 +16,11 @@ import { supabase } from '../lib/supabase';
 import ProfileAvatar from '../components/ProfileAvatar';
 import { getTranslations, type Language } from '../lib/translations';
 import { usePersistentLanguage } from '../lib/usePersistentLanguage';
+import {
+  getSponsoredMarketplaceProviders,
+  mergeSponsoredProviders,
+  recordPromotionEvent,
+} from '../lib/marketplace';
 
 type Provider = {
   provider_id: string;
@@ -29,6 +34,9 @@ type Provider = {
   service_area_labels: string[];
   provider_type: 'business' | 'restaurant' | 'service_provider' | 'transportation';
   category_name: string | null;
+  sponsored?: boolean;
+  campaign_id?: string;
+  placement_key?: string;
 };
 
 type Profession = {
@@ -49,6 +57,24 @@ type FeaturedProduct = {
 };
 
 type SectionKey = 'services' | 'businesses' | 'restaurants' | 'transport';
+type HomepageContent = {
+  domain_cards: {
+    card_key: SectionKey;
+    title: string;
+    description: string;
+    image_path: string | null;
+    sort_order: number;
+  }[];
+  sections: { section_key: string; title: string; sort_order: number }[];
+  banners: {
+    id: string;
+    title: string;
+    description: string;
+    image_path: string | null;
+    target_path: string | null;
+    sort_order: number;
+  }[];
+};
 
 const SECTION_ORDER: SectionKey[] = ['services', 'businesses', 'restaurants', 'transport'];
 
@@ -117,6 +143,16 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+function trackSponsoredProvider(provider: Provider, eventType: 'impression' | 'profile_click' | 'business_click') {
+  if (!provider.sponsored || !provider.campaign_id || !provider.placement_key) return;
+  void recordPromotionEvent(
+    { campaign_id: provider.campaign_id, placement_key: provider.placement_key },
+    eventType,
+  ).catch((error: unknown) => {
+    console.warn('Promotion analytics event failed:', errorMessage(error, 'Unknown error'));
+  });
+}
+
 function ProviderCard({
   provider,
   language,
@@ -152,6 +188,11 @@ function ProviderCard({
               provider.verification_status === 'under_review' ? (
               <View style={styles.pendingBadge}>
                 <Text style={styles.pendingBadgeText}>{copy.pending}</Text>
+              </View>
+            ) : null}
+            {provider.sponsored ? (
+              <View style={styles.sponsoredBadge}>
+                <Text style={styles.sponsoredBadgeText}>{copy.sponsored}</Text>
               </View>
             ) : null}
             <Text style={styles.availabilityText}>
@@ -253,6 +294,9 @@ export default function MarketplaceDashboardScreen() {
   const [transportProviders, setTransportProviders] = useState<Provider[]>([]);
   const [featuredProducts, setFeaturedProducts] = useState<FeaturedProduct[]>([]);
   const [productFeedError, setProductFeedError] = useState('');
+  const [homepageContent, setHomepageContent] = useState<HomepageContent | null>(null);
+  const [homepageContentError, setHomepageContentError] = useState('');
+  const [sponsoredLoadError, setSponsoredLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Provider[]>([]);
   const [searching, setSearching] = useState(false);
@@ -263,6 +307,7 @@ export default function MarketplaceDashboardScreen() {
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError('');
+    setSponsoredLoadError('');
     try {
       const { data: userResult, error: userError } = await supabase.auth.getUser();
       if (userError) throw userError;
@@ -339,14 +384,38 @@ export default function MarketplaceDashboardScreen() {
       const visibleAvailable = ((availableResult.data ?? []) as Provider[]).filter(
         (provider) => provider.profession_names.length > 0,
       );
-      setProviders(visibleProviders);
-      setAvailableProviders(visibleAvailable);
+      const sponsoredResults = await Promise.allSettled([
+        getSponsoredMarketplaceProviders({
+          providerType: 'business',
+          placementKey: 'homepage_featured_businesses',
+          language,
+        }),
+        getSponsoredMarketplaceProviders({
+          providerType: 'service_provider',
+          placementKey: 'homepage_featured_professionals',
+          pageSize: 5,
+          language,
+          availableOnly: true,
+        }),
+      ]);
+      const sponsoredBusinesses =
+        sponsoredResults[0].status === 'fulfilled' ? sponsoredResults[0].value : [];
+      const sponsoredProfessionals =
+        sponsoredResults[1].status === 'fulfilled' ? sponsoredResults[1].value : [];
+      const sponsorFailure = sponsoredResults.find((result) => result.status === 'rejected');
+      if (sponsorFailure?.status === 'rejected') {
+        setSponsoredLoadError(errorMessage(sponsorFailure.reason, copy.sponsoredLoadError));
+      }
+      sponsoredBusinesses.forEach((provider) => trackSponsoredProvider(provider, 'impression'));
+      sponsoredProfessionals.forEach((provider) => trackSponsoredProvider(provider, 'impression'));
+      setProviders(mergeSponsoredProviders(sponsoredBusinesses, visibleProviders, 20));
+      setAvailableProviders(mergeSponsoredProviders(sponsoredProfessionals, visibleAvailable, 20));
     } catch (reason) {
       setError(errorMessage(reason, copy.loadError));
     } finally {
       setLoading(false);
     }
-  }, [copy.loadError]);
+  }, [copy.loadError, copy.sponsoredLoadError, language]);
 
   const loadProductFeed = useCallback(async () => {
     setProductFeedError('');
@@ -426,6 +495,20 @@ export default function MarketplaceDashboardScreen() {
     }
   }, [copy.loadError]);
 
+  const loadHomepageContent = useCallback(async () => {
+    setHomepageContentError('');
+    try {
+      const { data, error: contentError } = await supabase.rpc('get_public_homepage_content', {
+        p_language: language,
+      });
+      if (contentError) throw contentError;
+      setHomepageContent((data ?? null) as HomepageContent | null);
+    } catch (reason) {
+      setHomepageContent(null);
+      setHomepageContentError(errorMessage(reason, copy.loadError));
+    }
+  }, [copy.loadError, language]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -443,8 +526,37 @@ export default function MarketplaceDashboardScreen() {
         if (!active) return;
         if (restaurantResult.error) throw restaurantResult.error;
         if (transportResult.error) throw transportResult.error;
-        setRestaurantProviders((restaurantResult.data ?? []) as Provider[]);
-        setTransportProviders((transportResult.data ?? []) as Provider[]);
+        const [sponsoredRestaurants, sponsoredTransport] = await Promise.allSettled([
+          getSponsoredMarketplaceProviders({
+            providerType: 'restaurant',
+            placementKey: 'homepage_featured_restaurants',
+            language,
+          }),
+          getSponsoredMarketplaceProviders({
+            providerType: 'transportation',
+            placementKey: 'homepage_featured_transport',
+            language,
+          }),
+        ]);
+        if (!active) return;
+        const restaurantAds =
+          sponsoredRestaurants.status === 'fulfilled' ? sponsoredRestaurants.value : [];
+        const transportAds =
+          sponsoredTransport.status === 'fulfilled' ? sponsoredTransport.value : [];
+        const failedAd = [sponsoredRestaurants, sponsoredTransport].find(
+          (result) => result.status === 'rejected',
+        );
+        if (failedAd?.status === 'rejected') {
+          setSponsoredLoadError(errorMessage(failedAd.reason, copy.sponsoredLoadError));
+        }
+        restaurantAds.forEach((provider) => trackSponsoredProvider(provider, 'impression'));
+        transportAds.forEach((provider) => trackSponsoredProvider(provider, 'impression'));
+        setRestaurantProviders(
+          mergeSponsoredProviders(restaurantAds, (restaurantResult.data ?? []) as Provider[], 20),
+        );
+        setTransportProviders(
+          mergeSponsoredProviders(transportAds, (transportResult.data ?? []) as Provider[], 20),
+        );
       } catch (reason) {
         if (active) setError(errorMessage(reason, copy.loadError));
       }
@@ -452,13 +564,14 @@ export default function MarketplaceDashboardScreen() {
     return () => {
       active = false;
     };
-  }, [copy.loadError]);
+  }, [copy.loadError, copy.sponsoredLoadError, language]);
 
   useFocusEffect(
     useCallback(() => {
       void loadDashboard();
       void loadProductFeed();
-    }, [loadDashboard, loadProductFeed]),
+      void loadHomepageContent();
+    }, [loadDashboard, loadHomepageContent, loadProductFeed]),
   );
 
   function handleSearchChange(value: string) {
@@ -506,6 +619,14 @@ export default function MarketplaceDashboardScreen() {
     router.push({ pathname: '/providers/[id]', params: { id: providerId, language } } as Href);
   }
 
+  function openProviderCard(provider: Provider) {
+    trackSponsoredProvider(
+      provider,
+      provider.provider_type === 'business' ? 'business_click' : 'profile_click',
+    );
+    openProvider(provider.provider_id);
+  }
+
   function openProviders(search?: string, professionId?: string, providerType?: string) {
     router.push({
       pathname: '/providers',
@@ -534,6 +655,35 @@ export default function MarketplaceDashboardScreen() {
   }
 
   const searchActive = searchQuery.trim().length >= 2;
+  const domainCards =
+    homepageContent?.domain_cards ??
+    SECTION_ORDER.map((section, index) => ({
+      card_key: section,
+      title:
+        section === 'services'
+          ? copy.services
+          : section === 'businesses'
+            ? copy.businesses
+            : section === 'restaurants'
+              ? copy.restaurants
+              : copy.transport,
+      description:
+        section === 'services'
+          ? copy.servicesSubtitle
+          : section === 'businesses'
+            ? copy.businessesSubtitle
+            : section === 'restaurants'
+              ? copy.restaurantsSubtitle
+              : copy.transportSubtitle,
+      image_path: null,
+      sort_order: index,
+    }));
+  const homepageSectionTitle = (sectionKey: string, fallback: string) =>
+    homepageContent?.sections.find((section) => section.section_key === sectionKey)?.title ??
+    fallback;
+  const homepageSectionVisible = (sectionKey: string) =>
+    homepageContent === null ||
+    homepageContent.sections.some((section) => section.section_key === sectionKey);
 
   return (
     <View style={styles.container}>
@@ -623,6 +773,19 @@ export default function MarketplaceDashboardScreen() {
             </View>
           ) : null}
         </View>
+        {homepageContentError ? (
+          <View style={styles.errorCard}>
+            <Text style={styles.errorText}>{homepageContentError}</Text>
+            <Pressable onPress={() => void loadHomepageContent()}>
+              <Text style={styles.retry}>{copy.retry}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {sponsoredLoadError ? (
+          <View style={styles.errorCard}>
+            <Text style={styles.errorText}>{sponsoredLoadError}</Text>
+          </View>
+        ) : null}
 
         {loading ? (
           <View style={styles.center}>
@@ -638,37 +801,61 @@ export default function MarketplaceDashboardScreen() {
           </View>
         ) : (
           <>
+            {homepageContent?.banners.map((banner) => {
+              const imageUrl = banner.image_path
+                ? supabase.storage
+                    .from('admin-public-media')
+                    .getPublicUrl(banner.image_path).data.publicUrl
+                : null;
+              return (
+                <Pressable
+                  key={banner.id}
+                  style={styles.homeBanner}
+                  onPress={() => {
+                    if (banner.target_path) openRoute(banner.target_path);
+                  }}
+                  accessibilityRole={banner.target_path ? 'button' : undefined}
+                  accessibilityLabel={banner.title}
+                  disabled={!banner.target_path}
+                >
+                  <ImageBackground
+                    source={imageUrl ? { uri: imageUrl } : SECTION_IMAGES.services}
+                    style={styles.homeBannerImage}
+                    imageStyle={styles.homeBannerImageBorder}
+                  >
+                    <View style={styles.homeBannerOverlay}>
+                      <Text style={styles.homeBannerTitle}>{banner.title}</Text>
+                      <Text style={styles.homeBannerDescription} numberOfLines={2}>
+                        {banner.description}
+                      </Text>
+                    </View>
+                  </ImageBackground>
+                </Pressable>
+              );
+            })}
             <View style={styles.sectionGrid}>
-              {SECTION_ORDER.map((section) => {
-                const title =
-                  section === 'services'
-                    ? copy.services
-                    : section === 'businesses'
-                      ? copy.businesses
-                      : section === 'restaurants'
-                        ? copy.restaurants
-                        : copy.transport;
-                const subtitle =
-                  section === 'services'
-                    ? copy.servicesSubtitle
-                    : section === 'businesses'
-                      ? copy.businessesSubtitle
-                      : section === 'restaurants'
-                        ? copy.restaurantsSubtitle
-                        : copy.transportSubtitle;
+              {domainCards.map((card) => {
+                const imageUrl = card.image_path
+                  ? supabase.storage
+                      .from('admin-public-media')
+                      .getPublicUrl(card.image_path).data.publicUrl
+                  : null;
                 return (
                   <Pressable
-                    key={section}
+                    key={card.card_key}
                     style={styles.sectionCard}
-                    onPress={() => openSection(section)}
+                    onPress={() => openSection(card.card_key)}
                     accessibilityRole="button"
-                    accessibilityLabel={title}
+                    accessibilityLabel={card.title}
                   >
-                    <ImageBackground source={SECTION_IMAGES[section]} style={styles.sectionImage}>
+                    <ImageBackground
+                      source={imageUrl ? { uri: imageUrl } : SECTION_IMAGES[card.card_key]}
+                      style={styles.sectionImage}
+                    >
                       <View style={styles.sectionOverlay}>
-                        <Text style={styles.sectionTitleText}>{title}</Text>
+                        <Text style={styles.sectionTitleText}>{card.title}</Text>
                         <Text style={styles.sectionSubtitle} numberOfLines={2}>
-                          {subtitle}
+                          {card.description}
                         </Text>
                       </View>
                     </ImageBackground>
@@ -716,29 +903,67 @@ export default function MarketplaceDashboardScreen() {
               <EmptyState title={copy.noPopularServices} />
             )}
 
-            <SectionHeader
-              title={copy.nearbyProfessionals}
-              actionLabel={copy.viewAll}
-              onAction={() => openRoute('/services')}
-            />
-            <HorizontalProviders
-              providers={availableProviders.slice(0, 10)}
-              language={language}
-              onOpen={(provider) => openProvider(provider.provider_id)}
-            />
-            {!availableProviders.length ? <EmptyState title={copy.noNearbyProfessionals} /> : null}
+            {homepageSectionVisible('nearby_professionals') ? (
+              <>
+                <SectionHeader
+                  title={homepageSectionTitle('nearby_professionals', copy.nearbyProfessionals)}
+                  actionLabel={copy.viewAll}
+                  onAction={() => openRoute('/services')}
+                />
+                <HorizontalProviders
+                  providers={availableProviders.slice(0, 10)}
+                  language={language}
+                  onOpen={openProviderCard}
+                />
+                {!availableProviders.length ? <EmptyState title={copy.noNearbyProfessionals} /> : null}
+              </>
+            ) : null}
 
-            <SectionHeader
-              title={copy.featuredBusinesses}
-              actionLabel={copy.viewAll}
-              onAction={() => openRoute('/businesses')}
-            />
-            <HorizontalProviders
-              providers={providers.slice(0, 10)}
-              language={language}
-              onOpen={(provider) => openProvider(provider.provider_id)}
-            />
-            {!providers.length ? <EmptyState title={copy.noFeaturedBusinesses} /> : null}
+            {homepageSectionVisible('featured_businesses') ? (
+              <>
+                <SectionHeader
+                  title={homepageSectionTitle('featured_businesses', copy.featuredBusinesses)}
+                  actionLabel={copy.viewAll}
+                  onAction={() => openRoute('/businesses')}
+                />
+                <HorizontalProviders
+                  providers={providers.slice(0, 10)}
+                  language={language}
+                  onOpen={openProviderCard}
+                />
+                {!providers.length ? <EmptyState title={copy.noFeaturedBusinesses} /> : null}
+              </>
+            ) : null}
+            {homepageSectionVisible('featured_restaurants') ? (
+              <>
+                <SectionHeader
+                  title={homepageSectionTitle('featured_restaurants', copy.restaurantsSection)}
+                  actionLabel={copy.viewProviders}
+                  onAction={() => openRoute('/restaurants')}
+                />
+                <HorizontalProviders
+                  providers={restaurantProviders}
+                  language={language}
+                  onOpen={openProviderCard}
+                />
+                {!restaurantProviders.length ? <EmptyState title={copy.noRestaurants} /> : null}
+              </>
+            ) : null}
+            {homepageSectionVisible('featured_transport') ? (
+              <>
+                <SectionHeader
+                  title={homepageSectionTitle('featured_transport', copy.transportProviders)}
+                  actionLabel={copy.viewProviders}
+                  onAction={() => openRoute('/transport')}
+                />
+                <HorizontalProviders
+                  providers={transportProviders}
+                  language={language}
+                  onOpen={openProviderCard}
+                />
+                {!transportProviders.length ? <EmptyState title={copy.noTransportProviders} /> : null}
+              </>
+            ) : null}
 
             <SectionHeader
               title={copy.featuredProducts}
@@ -810,29 +1035,6 @@ export default function MarketplaceDashboardScreen() {
               <EmptyState title={copy.noFeaturedBusinesses} />
             )}
 
-            <SectionHeader
-              title={copy.restaurantsSection}
-              actionLabel={copy.viewProviders}
-              onAction={() => openRoute('/restaurants')}
-            />
-            <HorizontalProviders
-              providers={restaurantProviders}
-              language={language}
-              onOpen={(provider) => openProvider(provider.provider_id)}
-            />
-            {!restaurantProviders.length ? <EmptyState title={copy.noRestaurants} /> : null}
-
-            <SectionHeader
-              title={copy.transportProviders}
-              actionLabel={copy.viewProviders}
-              onAction={() => openRoute('/transport')}
-            />
-            <HorizontalProviders
-              providers={transportProviders}
-              language={language}
-              onOpen={(provider) => openProvider(provider.provider_id)}
-            />
-            {!transportProviders.length ? <EmptyState title={copy.noTransportProviders} /> : null}
           </>
         )}
       </ScrollView>
@@ -949,6 +1151,23 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   searchProductsText: { color: '#119B89', fontSize: 12, fontWeight: '800' },
+  homeBanner: {
+    height: 150,
+    marginTop: 18,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#16804A',
+  },
+  homeBannerImage: { width: '100%', height: '100%' },
+  homeBannerImageBorder: { borderRadius: 16 },
+  homeBannerOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    padding: 16,
+    backgroundColor: 'rgba(7, 42, 22, 0.48)',
+  },
+  homeBannerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
+  homeBannerDescription: { color: '#E8F4EB', fontSize: 12, lineHeight: 17, marginTop: 5 },
   sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 22 },
   sectionCard: {
     width: '48.5%',
@@ -1041,6 +1260,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   verifiedBadgeText: { color: '#16804A', fontSize: 9, fontWeight: '900' },
+  sponsoredBadge: {
+    backgroundColor: '#EEF2FF',
+    borderRadius: 8,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+  },
+  sponsoredBadgeText: { color: '#4658A5', fontSize: 9, fontWeight: '900' },
   pendingBadge: {
     backgroundColor: '#FFF4E5',
     borderRadius: 8,

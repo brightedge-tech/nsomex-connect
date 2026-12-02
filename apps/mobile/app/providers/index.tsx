@@ -15,6 +15,11 @@ import { supabase } from '../../lib/supabase';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
 import { InlineOptionList } from '../../components/InlineSelect';
 import ProfileAvatar from '../../components/ProfileAvatar';
+import {
+  getSponsoredMarketplaceProviders,
+  mergeSponsoredProviders,
+  recordPromotionEvent,
+} from '../../lib/marketplace';
 
 type Option = { id: string; name: string };
 type Profession = Option & { category_id: string };
@@ -51,6 +56,9 @@ type Provider = {
   verification_status: string;
   provider_type: ProviderType;
   category_name: string | null;
+  sponsored?: boolean;
+  campaign_id?: string;
+  placement_key?: string;
 };
 type ProviderListingRow = {
   id: string;
@@ -192,9 +200,11 @@ export default function ProviderDiscoveryScreen({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
+  const [sponsoredError, setSponsoredError] = useState('');
   const [filtersReady, setFiltersReady] = useState(false);
   const regionRequestId = useRef(0);
   const cityRequestId = useRef(0);
+  const trackedSponsoredImpressions = useRef(new Set<string>());
 
   const filteredProfessions = professions.filter(
     (profession) => !categoryId || profession.category_id === categoryId,
@@ -276,6 +286,8 @@ export default function ProviderDiscoveryScreen({
     async (before: Cursor | null, append: boolean) => {
       if (append) setLoadingMore(true);
       else {
+        trackedSponsoredImpressions.current.clear();
+        setSponsoredError('');
         setLoading(true);
         setError('');
       }
@@ -299,7 +311,63 @@ export default function ProviderDiscoveryScreen({
 
         const page = (data ?? []) as Provider[];
         const moreAvailable = page.length > pageSize;
-        const pageProviders = page.slice(0, pageSize);
+        const supportedTypes: ProviderType[] = providerType
+          ? [providerType]
+          : providerTypes.slice();
+        const placements = [
+          providerType === 'service_provider'
+            ? 'services_discovery'
+            : providerType === 'business'
+              ? 'businesses_discovery'
+              : providerType === 'restaurant'
+                ? 'restaurants_discovery'
+                : providerType === 'transportation'
+                  ? 'transport_discovery'
+                  : null,
+          categoryId ? 'category_pages' : null,
+          search.trim().length >= 2 ? 'search_results' : null,
+        ].filter((placement): placement is string => placement !== null);
+        const sponsoredResults = await Promise.allSettled(
+          supportedTypes.flatMap((type) =>
+            placements.map((placement) =>
+              getSponsoredMarketplaceProviders({
+                providerType: type,
+                placementKey: placement,
+                search: placement === 'search_results' ? search.trim() : null,
+                categoryId: categoryId || null,
+                pageSize: 5,
+                language,
+                countryId: country?.id ?? null,
+                regionId: region?.id ?? null,
+                cityId: city?.id ?? null,
+                availableOnly,
+              }),
+            ),
+          ),
+        );
+        const sponsoredProviders = sponsoredResults
+          .flatMap((result) => {
+            if (result.status === 'fulfilled') return result.value;
+            setSponsoredError(
+              result.reason instanceof Error
+                ? result.reason.message
+                : dashboardCopy.sponsoredLoadError,
+            );
+            return [];
+          })
+          .sort((left, right) => right.priority - left.priority);
+        if (sponsoredResults.every((result) => result.status === 'fulfilled')) {
+          setSponsoredError('');
+        }
+        const sponsoredListings: Provider[] = sponsoredProviders.slice(0, 5).map((provider) => ({
+          ...provider,
+          sponsored: true,
+        }));
+        const pageProviders = mergeSponsoredProviders(
+          sponsoredListings,
+          page.slice(0, pageSize),
+          pageSize,
+        );
         const providerIds = pageProviders.map((provider) => provider.provider_id);
         let offerQuery = supabase
           .from('provider_services')
@@ -327,12 +395,30 @@ export default function ProviderDiscoveryScreen({
           (provider) =>
             provider.provider_type !== 'service_provider' || offersByProvider[provider.provider_id],
         );
-        setProviders((current) => (append ? [...current, ...visible] : visible));
+        visible.forEach((provider) => {
+          if (!provider.sponsored || !provider.campaign_id || !provider.placement_key) return;
+          const impressionKey = `${provider.campaign_id}:${provider.provider_id}:${provider.placement_key}`;
+          if (trackedSponsoredImpressions.current.has(impressionKey)) return;
+          trackedSponsoredImpressions.current.add(impressionKey);
+          void recordPromotionEvent(
+            { campaign_id: provider.campaign_id, placement_key: provider.placement_key },
+            'impression',
+          ).catch((reason: unknown) => {
+            console.warn(
+              'Promotion analytics event failed:',
+              reason instanceof Error ? reason.message : 'Unknown error',
+            );
+          });
+        });
+        setProviders((current) =>
+          append ? mergeSponsoredProviders(current, visible, 100) : visible,
+        );
         setProviderOffers((current) =>
           append ? { ...current, ...offersByProvider } : offersByProvider,
         );
         setHasMore(moreAvailable);
-        const last = pageProviders[pageProviders.length - 1];
+        const organicPageProviders = pageProviders.filter((provider) => !provider.sponsored);
+        const last = organicPageProviders[organicPageProviders.length - 1];
         setCursor(
           moreAvailable && last ? { createdAt: last.created_at, id: last.provider_id } : null,
         );
@@ -348,7 +434,9 @@ export default function ProviderDiscoveryScreen({
       categoryId,
       city,
       copy.loadError,
+      dashboardCopy.sponsoredLoadError,
       country,
+      language,
       professionId,
       providerType,
       region,
@@ -500,6 +588,17 @@ export default function ProviderDiscoveryScreen({
   }
 
   function openProvider(provider: Provider) {
+    if (provider.sponsored && provider.campaign_id && provider.placement_key) {
+      void recordPromotionEvent(
+        { campaign_id: provider.campaign_id, placement_key: provider.placement_key },
+        provider.provider_type === 'business' ? 'business_click' : 'profile_click',
+      ).catch((reason: unknown) => {
+        console.warn(
+          'Promotion analytics event failed:',
+          reason instanceof Error ? reason.message : 'Unknown error',
+        );
+      });
+    }
     router.push({
       pathname: '/providers/[id]',
       params: { id: provider.provider_id, language },
@@ -507,6 +606,17 @@ export default function ProviderDiscoveryScreen({
   }
 
   function requestOffer(provider: Provider, offer: ProviderOffer) {
+    if (provider.sponsored && provider.campaign_id && provider.placement_key) {
+      void recordPromotionEvent(
+        { campaign_id: provider.campaign_id, placement_key: provider.placement_key },
+        'profile_click',
+      ).catch((reason: unknown) => {
+        console.warn(
+          'Promotion analytics event failed:',
+          reason instanceof Error ? reason.message : 'Unknown error',
+        );
+      });
+    }
     router.push({
       pathname: '/bookings/new',
       params: {
@@ -694,6 +804,11 @@ export default function ProviderDiscoveryScreen({
             </Pressable>
           </View>
         ) : null}
+        {sponsoredError ? (
+          <View style={styles.errorCard}>
+            <Text style={styles.errorText}>{dashboardCopy.sponsoredLoadError}</Text>
+          </View>
+        ) : null}
 
         {loading ? (
           <View style={styles.center}>
@@ -744,6 +859,11 @@ export default function ProviderDiscoveryScreen({
                         provider.verification_status === 'under_review' ? (
                         <View style={styles.pendingBadge}>
                           <Text style={styles.pendingBadgeText}>{copy.pending}</Text>
+                        </View>
+                      ) : null}
+                      {provider.sponsored ? (
+                        <View style={styles.sponsoredBadge}>
+                          <Text style={styles.sponsoredBadgeText}>{dashboardCopy.sponsored}</Text>
                         </View>
                       ) : null}
                     </View>
@@ -959,6 +1079,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   pendingBadgeText: { color: '#956A00', fontSize: 9, fontWeight: '900' },
+  sponsoredBadge: {
+    backgroundColor: '#EEF2FF',
+    borderRadius: 8,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+  },
+  sponsoredBadgeText: { color: '#4658A5', fontSize: 9, fontWeight: '900' },
   providerMeta: { color: '#536358', fontSize: 11, lineHeight: 17, marginTop: 4 },
   providerAreas: { color: '#16804A', fontSize: 11, lineHeight: 16, marginTop: 4 },
   providerDescription: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: 4 },
