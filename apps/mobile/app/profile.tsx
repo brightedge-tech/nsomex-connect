@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import { supabase } from '../lib/supabase';
 import { uploadImageWithProgress } from '../lib/storageUpload';
 import { getTranslations, resolveLanguage, type Language } from '../lib/translations';
 import { unregisterCurrentAndroidPushDevice } from '../lib/pushNotifications';
+import InlineSelect from '../components/InlineSelect';
 
 type Profile = {
   id: string;
@@ -30,6 +31,7 @@ type Profile = {
   role: 'customer' | 'provider' | 'admin';
   bio: string | null;
   country_id: string | null;
+  region_id: string | null;
   city_id: string | null;
 };
 type ProviderProfile = {
@@ -56,6 +58,7 @@ type Storefront = {
 };
 type StorefrontContact = { public_phone: string | null; public_whatsapp: string | null };
 type ReferenceName = { name: string };
+type LocationOption = { id: string; name: string };
 type PickedPhoto = ImagePicker.ImagePickerAsset;
 
 const maxProfilePhotoBytes = 10 * 1024 * 1024;
@@ -95,7 +98,16 @@ export default function ProfileScreen() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [email, setEmail] = useState('');
   const [countryName, setCountryName] = useState('');
+  const [regionName, setRegionName] = useState('');
   const [cityName, setCityName] = useState('');
+  const [countryId, setCountryId] = useState('');
+  const [regionId, setRegionId] = useState('');
+  const [cityId, setCityId] = useState('');
+  const [countries, setCountries] = useState<LocationOption[]>([]);
+  const [regions, setRegions] = useState<LocationOption[]>([]);
+  const [cities, setCities] = useState<LocationOption[]>([]);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const locationRequestId = useRef(0);
   const [provider, setProvider] = useState<ProviderProfile | null>(null);
   const [application, setApplication] = useState<ProviderApplication | null>(null);
   const [storefront, setStorefront] = useState<Storefront | null>(null);
@@ -117,6 +129,11 @@ export default function ProfileScreen() {
   const [notice, setNotice] = useState('');
 
   const loadProfile = useCallback(async () => {
+    locationRequestId.current += 1;
+    setLocationLoading(false);
+    setCountries([]);
+    setRegions([]);
+    setCities([]);
     setLoading(true);
     setError('');
     try {
@@ -127,7 +144,7 @@ export default function ProfileScreen() {
       const { data, error: profileError } = await supabase
         .from('profiles')
         .select(
-          'id, user_id, first_name, last_name, display_name, phone, avatar_url, role, bio, country_id, city_id',
+          'id, user_id, first_name, last_name, display_name, phone, avatar_url, role, bio, country_id, region_id, city_id',
         )
         .eq('user_id', auth.user.id)
         .single();
@@ -139,8 +156,11 @@ export default function ProfileScreen() {
       setLastName(currentProfile.last_name ?? '');
       setPhone(currentProfile.phone ?? '');
       setBio(currentProfile.bio ?? '');
+      setCountryId(currentProfile.country_id ?? '');
+      setRegionId(currentProfile.region_id ?? '');
+      setCityId(currentProfile.city_id ?? '');
 
-      const [countryResult, cityResult] = await Promise.all([
+      const [countryResult, regionResult, cityResult] = await Promise.all([
         currentProfile.country_id
           ? supabase
               .from('countries')
@@ -148,13 +168,18 @@ export default function ProfileScreen() {
               .eq('id', currentProfile.country_id)
               .maybeSingle()
           : Promise.resolve({ data: null, error: null }),
+        currentProfile.region_id
+          ? supabase.from('regions').select('name').eq('id', currentProfile.region_id).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
         currentProfile.city_id
           ? supabase.from('cities').select('name').eq('id', currentProfile.city_id).maybeSingle()
           : Promise.resolve({ data: null, error: null }),
       ]);
       if (countryResult.error) throw countryResult.error;
+      if (regionResult.error) throw regionResult.error;
       if (cityResult.error) throw cityResult.error;
       setCountryName((countryResult.data as ReferenceName | null)?.name ?? '');
+      setRegionName((regionResult.data as ReferenceName | null)?.name ?? '');
       setCityName((cityResult.data as ReferenceName | null)?.name ?? '');
 
       setProvider(null);
@@ -246,6 +271,59 @@ export default function ProfileScreen() {
       setLoading(false);
     }
   }, [copy.loadError, copy.signInRequired]);
+
+  async function loadLocationOptions(nextCountryId: string, nextRegionId: string) {
+    const requestId = ++locationRequestId.current;
+    setLocationLoading(true);
+    setError('');
+    try {
+      const countryResult = await supabase
+        .from('countries')
+        .select('id, name')
+        .eq('is_active', true)
+        .order('name')
+        .limit(500);
+      if (countryResult.error) throw countryResult.error;
+
+      let nextRegions: LocationOption[] = [];
+      let nextCities: LocationOption[] = [];
+      if (nextCountryId) {
+        const regionResult = await supabase
+          .from('regions')
+          .select('id, name')
+          .eq('country_id', nextCountryId)
+          .eq('is_active', true)
+          .order('name')
+          .limit(500);
+        if (regionResult.error) throw regionResult.error;
+        nextRegions = (regionResult.data ?? []) as LocationOption[];
+      }
+      if (nextCountryId && nextRegionId) {
+        const cityResult = await supabase
+          .from('cities')
+          .select('id, name')
+          .eq('country_id', nextCountryId)
+          .eq('region_id', nextRegionId)
+          .eq('is_active', true)
+          .order('name')
+          .limit(1000);
+        if (cityResult.error) throw cityResult.error;
+        nextCities = (cityResult.data ?? []) as LocationOption[];
+      }
+
+      if (requestId === locationRequestId.current) {
+        setCountries((countryResult.data ?? []) as LocationOption[]);
+        setRegions(nextRegions);
+        setCities(nextCities);
+      }
+    } catch (reason) {
+      if (requestId === locationRequestId.current) {
+        setError(reason instanceof Error ? reason.message : copy.loadError);
+      }
+    } finally {
+      if (requestId === locationRequestId.current) setLocationLoading(false);
+    }
+  }
 
   useFocusEffect(
     useCallback(() => {
@@ -433,11 +511,23 @@ export default function ProfileScreen() {
         display_name: string;
         phone?: string;
         bio?: string;
+        country_id?: string | null;
+        region_id?: string | null;
+        city_id?: string | null;
       } = {
         first_name: cleanFirstName,
         last_name: cleanLastName,
         display_name: `${cleanFirstName} ${cleanLastName}`,
       };
+      if (
+        countryId !== (profile.country_id ?? '') ||
+        regionId !== (profile.region_id ?? '') ||
+        cityId !== (profile.city_id ?? '')
+      ) {
+        updates.country_id = countryId || null;
+        updates.region_id = regionId || null;
+        updates.city_id = cityId || null;
+      }
       const parsedPhone = phone.trim() ? parsePhoneNumberFromString(phone.trim()) : undefined;
       if (parsedPhone) updates.phone = parsedPhone.number;
       if (bio.trim()) updates.bio = bio.trim();
@@ -446,13 +536,28 @@ export default function ProfileScreen() {
         .update(updates)
         .eq('id', profile.id)
         .select(
-          'id, user_id, first_name, last_name, display_name, phone, avatar_url, role, bio, country_id, city_id',
+          'id, user_id, first_name, last_name, display_name, phone, avatar_url, role, bio, country_id, region_id, city_id',
         )
         .single();
       if (updateError) throw updateError;
-      setProfile(data as Profile);
-      setPhone((data as Profile).phone ?? '');
-      setBio((data as Profile).bio ?? '');
+      const savedProfile = data as Profile;
+      setProfile(savedProfile);
+      setPhone(savedProfile.phone ?? '');
+      setBio(savedProfile.bio ?? '');
+      setCountryId(savedProfile.country_id ?? '');
+      setRegionId(savedProfile.region_id ?? '');
+      setCityId(savedProfile.city_id ?? '');
+      if (savedProfile.country_id !== profile.country_id) {
+        setCountryName(
+          countries.find((country) => country.id === savedProfile.country_id)?.name ?? '',
+        );
+      }
+      if (savedProfile.region_id !== profile.region_id) {
+        setRegionName(regions.find((region) => region.id === savedProfile.region_id)?.name ?? '');
+      }
+      if (savedProfile.city_id !== profile.city_id) {
+        setCityName(cities.find((city) => city.id === savedProfile.city_id)?.name ?? '');
+      }
       setEditing(false);
       setNotice(copy.profileSaved);
     } catch (reason) {
@@ -564,9 +669,9 @@ export default function ProfileScreen() {
                         ? copy.provider
                         : copy.customer)}
                 </Text>
-                {cityName || countryName ? (
+                {cityName || regionName || countryName ? (
                   <Text style={styles.location}>
-                    {[cityName, countryName].filter(Boolean).join(', ')}
+                    {[cityName, regionName, countryName].filter(Boolean).join(', ')}
                   </Text>
                 ) : null}
                 {provider?.verification_status === 'verified' ? (
@@ -648,6 +753,19 @@ export default function ProfileScreen() {
                       setLastName(profile.last_name ?? '');
                       setPhone(profile.phone ?? '');
                       setBio(profile.bio ?? '');
+                      setCountryId(profile.country_id ?? '');
+                      setRegionId(profile.region_id ?? '');
+                      setCityId(profile.city_id ?? '');
+                      void loadLocationOptions(profile.country_id ?? '', profile.region_id ?? '');
+                    } else {
+                      locationRequestId.current += 1;
+                      setLocationLoading(false);
+                      setCountryId(profile.country_id ?? '');
+                      setRegionId(profile.region_id ?? '');
+                      setCityId(profile.city_id ?? '');
+                      setCountries([]);
+                      setRegions([]);
+                      setCities([]);
                     }
                     setEditing((current) => !current);
                     setError('');
@@ -669,11 +787,52 @@ export default function ProfileScreen() {
                     onChangeText={setPhone}
                     keyboardType="phone-pad"
                   />
+                  <InlineSelect
+                    label={copy.country}
+                    value={countryId}
+                    options={countries.map(({ id, name }) => ({ value: id, label: name }))}
+                    onChange={(nextCountryId) => {
+                      setCountryId(nextCountryId);
+                      setRegionId('');
+                      setCityId('');
+                      setRegions([]);
+                      setCities([]);
+                      void loadLocationOptions(nextCountryId, '');
+                    }}
+                    placeholder={copy.selectCountry}
+                  />
+                  <InlineSelect
+                    label={copy.region}
+                    value={regionId}
+                    options={regions.map(({ id, name }) => ({ value: id, label: name }))}
+                    onChange={(nextRegionId) => {
+                      setRegionId(nextRegionId);
+                      setCityId('');
+                      setCities([]);
+                      void loadLocationOptions(countryId, nextRegionId);
+                    }}
+                    placeholder={copy.selectRegion}
+                  />
+                  {regionId ? (
+                    <InlineSelect
+                      label={copy.city}
+                      value={cityId}
+                      options={cities.map(({ id, name }) => ({ value: id, label: name }))}
+                      onChange={setCityId}
+                      placeholder={copy.selectCity}
+                    />
+                  ) : null}
+                  {locationLoading ? (
+                    <View style={styles.locationLoading}>
+                      <ActivityIndicator size="small" color="#16804A" />
+                      <Text style={styles.helper}>{copy.loadingLocations}</Text>
+                    </View>
+                  ) : null}
                   <Field label={copy.bio} value={bio} onChangeText={setBio} multiline />
                   <Pressable
-                    style={[styles.primaryButton, saving && styles.disabled]}
+                    style={[styles.primaryButton, (saving || locationLoading) && styles.disabled]}
                     onPress={() => void saveProfile()}
-                    disabled={saving}
+                    disabled={saving || locationLoading}
                   >
                     {saving ? (
                       <ActivityIndicator color="#FFFFFF" />
@@ -977,6 +1136,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#E8F0EB',
   },
   helper: { color: '#68766B', fontSize: 12, textAlign: 'center', marginTop: 8 },
+  locationLoading: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   disabled: { opacity: 0.6 },
   error: {
