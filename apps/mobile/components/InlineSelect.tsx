@@ -1,5 +1,14 @@
-import { useEffect, useState, type ReactNode, type StyleProp, type ViewStyle } from 'react';
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
 export type InlineSelectOption = { value: string; label: string };
 

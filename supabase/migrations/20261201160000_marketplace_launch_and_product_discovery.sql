@@ -202,6 +202,7 @@ BEGIN
       WHEN settings.free_launch_enabled
         AND (settings.launch_ends_at IS NULL OR settings.launch_ends_at > now())
         THEN 'free_launch'
+      WHEN NOT settings.payment_required THEN 'payment_not_required'
       WHEN subscription.status = 'cancelled' THEN 'cancelled'
       WHEN subscription.valid_until IS NULL THEN 'not_subscribed'
       WHEN subscription.valid_until > now() THEN 'active'
@@ -267,6 +268,7 @@ BEGIN
       WHEN settings.free_launch_enabled
         AND (settings.launch_ends_at IS NULL OR settings.launch_ends_at > now())
         THEN 'free_launch'
+      WHEN NOT settings.payment_required THEN 'payment_not_required'
       WHEN subscription.status = 'cancelled' THEN 'cancelled'
       WHEN subscription.valid_until IS NULL THEN 'not_subscribed'
       WHEN subscription.valid_until > now() THEN 'active'

@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { supabase } from '../../../lib/supabase';
-import { getTranslations, type Language } from '../../../lib/translations';
+import { getTranslations } from '../../../lib/translations';
 import { usePersistentLanguage } from '../../../lib/usePersistentLanguage';
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -129,9 +129,7 @@ export default function ProviderVerificationScreen() {
 
         if (applicationError) throw applicationError;
         if (!applicationData || applicationData.user_id !== user.id) {
-          throw new Error(
-            copy.noPermission,
-          );
+          throw new Error(copy.noPermission);
         }
         if (
           !['individual', 'business', 'restaurant', 'transportation'].includes(
@@ -187,9 +185,7 @@ export default function ProviderVerificationScreen() {
         );
       } catch (error) {
         if (active) {
-          setErrorMessage(
-            getErrorMessage(error, copy.loadError),
-          );
+          setErrorMessage(getErrorMessage(error, copy.loadError));
         }
       } finally {
         if (active) setLoading(false);
@@ -396,9 +392,7 @@ export default function ProviderVerificationScreen() {
           .replace('{file}', currentDocumentName || copy.title)
           .replace(
             '{reason}',
-            completedIds.size > 0
-              ? copy.uploadPartialError
-              : copy.uploadFailedError,
+            completedIds.size > 0 ? copy.uploadPartialError : copy.uploadFailedError,
           ) + ` ${getErrorMessage(error, copy.retry)}`,
       );
     } finally {
@@ -471,9 +465,7 @@ export default function ProviderVerificationScreen() {
       <View style={styles.statusCard}>
         <Text style={styles.statusCaption}>{copy.statusCaption}</Text>
         <Text style={styles.statusValue}>{statusLabel}</Text>
-        <Text style={styles.statusHint}>
-          {copy.statusHint}
-        </Text>
+        <Text style={styles.statusHint}>{copy.statusHint}</Text>
       </View>
 
       {application.verification_status === 'requires_documents' || application.review_reason ? (
@@ -630,9 +622,7 @@ export default function ProviderVerificationScreen() {
       ) : null}
 
       {!requiredDocumentsComplete && (
-        <Text style={styles.validationHint}>
-          {copy.requiredDocumentsHint}
-        </Text>
+        <Text style={styles.validationHint}>{copy.requiredDocumentsHint}</Text>
       )}
 
       <Pressable

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -64,6 +66,25 @@ type CatalogItem = {
 };
 type ProviderDetails = { profile: string[]; services: string[]; areas: string[] };
 type CustomerDetails = { requests: number; bookings: number };
+type CommercialProviderType = 'service_provider' | 'business' | 'transportation' | 'restaurant';
+type CommercialDraft = {
+  freeLaunchEnabled: boolean;
+  paymentRequired: boolean;
+  launchEndDate: string;
+  gracePeriodDays: string;
+  annualFees: Record<CommercialProviderType, string>;
+};
+type SubscriptionStatusRow = {
+  provider_id: string;
+  provider_name: string;
+  provider_type: CommercialProviderType;
+  verification_status: string;
+  publication_status: string;
+  subscription_status: string;
+  annual_fee_xaf: number;
+  paid_until: string | null;
+  created_at: string;
+};
 
 const PAGE_SIZE = 25;
 const REQUEST_STATUSES = [
@@ -100,11 +121,23 @@ function formatDate(value: unknown, language: Language) {
     : date.toLocaleString(language === 'fr' ? 'fr-FR' : 'en');
 }
 
+function dateOnlyToEndOfDay(value: string) {
+  if (!value) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    return undefined;
+  }
+  parsed.setUTCHours(23, 59, 59, 999);
+  return parsed.toISOString();
+}
+
 export default function AdminDashboardScreen() {
   const params = useLocalSearchParams<{ language?: string }>();
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const strings = getTranslations(language);
   const copy = strings.adminConsole;
+  const commercialCopy = strings.adminCommercial;
   const [section, setSection] = useState<Section>('overview');
   const [authorized, setAuthorized] = useState(false);
   const [checkingAccess, setCheckingAccess] = useState(true);
@@ -140,6 +173,18 @@ export default function AdminDashboardScreen() {
   const [loadingProviderDetails, setLoadingProviderDetails] = useState('');
   const [customerDetails, setCustomerDetails] = useState<Record<string, CustomerDetails>>({});
   const [loadingCustomerDetails, setLoadingCustomerDetails] = useState('');
+  const [commercialDraft, setCommercialDraft] = useState<CommercialDraft | null>(null);
+  const [commercialLoading, setCommercialLoading] = useState(false);
+  const [commercialSaving, setCommercialSaving] = useState(false);
+  const [commercialError, setCommercialError] = useState('');
+  const [commercialNotice, setCommercialNotice] = useState('');
+  const [subscriptionRows, setSubscriptionRows] = useState<SubscriptionStatusRow[]>([]);
+  const [subscriptionCursor, setSubscriptionCursor] = useState<{
+    createdAt: string;
+    providerId: string;
+  } | null>(null);
+  const [subscriptionHasMore, setSubscriptionHasMore] = useState(false);
+  const [subscriptionLoadingMore, setSubscriptionLoadingMore] = useState(false);
 
   const sections = useMemo(
     () =>
@@ -349,6 +394,165 @@ export default function AdminDashboardScreen() {
     }
   }, [catalogType, copy.loadError]);
 
+  const loadCommercialSettings = useCallback(async () => {
+    setCommercialLoading(true);
+    setCommercialError('');
+    setCommercialNotice('');
+    try {
+      const [settingsResult, subscriptionsResult] = await Promise.all([
+        supabase.rpc('admin_get_marketplace_commercial_settings'),
+        supabase.rpc('admin_list_provider_subscription_statuses', {
+          p_page_size: PAGE_SIZE,
+        }),
+      ]);
+      if (settingsResult.error) throw settingsResult.error;
+      if (subscriptionsResult.error) throw subscriptionsResult.error;
+      if (
+        !settingsResult.data ||
+        typeof settingsResult.data !== 'object' ||
+        Array.isArray(settingsResult.data)
+      ) {
+        throw new Error(commercialCopy.loadError);
+      }
+
+      const settings = settingsResult.data as Record<string, unknown>;
+      const rawFees = settings.annual_fees;
+      if (!rawFees || typeof rawFees !== 'object' || Array.isArray(rawFees)) {
+        throw new Error(commercialCopy.loadError);
+      }
+      const fees = rawFees as Record<string, unknown>;
+      const feeValue = (providerType: CommercialProviderType) => {
+        const value = fees[providerType];
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+          throw new Error(commercialCopy.loadError);
+        }
+        return String(value);
+      };
+      if (
+        typeof settings.free_launch_enabled !== 'boolean' ||
+        typeof settings.payment_required !== 'boolean' ||
+        typeof settings.grace_period_days !== 'number'
+      ) {
+        throw new Error(commercialCopy.loadError);
+      }
+
+      setCommercialDraft({
+        freeLaunchEnabled: settings.free_launch_enabled,
+        paymentRequired: settings.payment_required,
+        launchEndDate:
+          typeof settings.launch_ends_at === 'string' ? settings.launch_ends_at.slice(0, 10) : '',
+        gracePeriodDays: String(settings.grace_period_days),
+        annualFees: {
+          service_provider: feeValue('service_provider'),
+          business: feeValue('business'),
+          transportation: feeValue('transportation'),
+          restaurant: feeValue('restaurant'),
+        },
+      });
+
+      const rows = asRows<SubscriptionStatusRow>(subscriptionsResult.data);
+      setSubscriptionRows(rows);
+      const last = rows.at(-1);
+      setSubscriptionCursor(
+        last ? { createdAt: last.created_at, providerId: last.provider_id } : null,
+      );
+      setSubscriptionHasMore(rows.length === PAGE_SIZE);
+      return true;
+    } catch (reason) {
+      setCommercialError(reason instanceof Error ? reason.message : commercialCopy.loadError);
+      return false;
+    } finally {
+      setCommercialLoading(false);
+    }
+  }, [commercialCopy.loadError]);
+
+  const loadMoreProviderSubscriptions = useCallback(async () => {
+    if (!subscriptionCursor || subscriptionLoadingMore) return;
+    setSubscriptionLoadingMore(true);
+    setCommercialError('');
+    try {
+      const { data, error: resultError } = await supabase.rpc(
+        'admin_list_provider_subscription_statuses',
+        {
+          p_before_created_at: subscriptionCursor.createdAt,
+          p_before_provider_id: subscriptionCursor.providerId,
+          p_page_size: PAGE_SIZE,
+        },
+      );
+      if (resultError) throw resultError;
+      const rows = asRows<SubscriptionStatusRow>(data);
+      setSubscriptionRows((current) => [...current, ...rows]);
+      const last = rows.at(-1);
+      setSubscriptionCursor(
+        last ? { createdAt: last.created_at, providerId: last.provider_id } : null,
+      );
+      setSubscriptionHasMore(rows.length === PAGE_SIZE);
+    } catch (reason) {
+      setCommercialError(reason instanceof Error ? reason.message : commercialCopy.loadError);
+    } finally {
+      setSubscriptionLoadingMore(false);
+    }
+  }, [commercialCopy.loadError, subscriptionCursor, subscriptionLoadingMore]);
+
+  async function saveCommercialSettings() {
+    if (!commercialDraft || commercialSaving) return;
+    setCommercialError('');
+    setCommercialNotice('');
+    const launchEndAt = dateOnlyToEndOfDay(commercialDraft.launchEndDate.trim());
+    const gracePeriodDays = Number(commercialDraft.gracePeriodDays);
+    const providerTypes: CommercialProviderType[] = [
+      'service_provider',
+      'business',
+      'transportation',
+      'restaurant',
+    ];
+    const fees: Record<CommercialProviderType, number> = {
+      service_provider: 0,
+      business: 0,
+      transportation: 0,
+      restaurant: 0,
+    };
+    for (const providerType of providerTypes) {
+      const value = commercialDraft.annualFees[providerType].trim();
+      const amount = Number(value);
+      if (!/^\d{1,10}$/.test(value) || !Number.isInteger(amount) || amount > 1000000000) {
+        setCommercialError(commercialCopy.invalidSettings);
+        return;
+      }
+      fees[providerType] = amount;
+    }
+    if (
+      launchEndAt === undefined ||
+      !Number.isInteger(gracePeriodDays) ||
+      gracePeriodDays < 0 ||
+      gracePeriodDays > 365
+    ) {
+      setCommercialError(commercialCopy.invalidSettings);
+      return;
+    }
+
+    setCommercialSaving(true);
+    try {
+      const { error: saveError } = await supabase.rpc(
+        'admin_update_marketplace_commercial_settings',
+        {
+          p_free_launch_enabled: commercialDraft.freeLaunchEnabled,
+          p_payment_required: commercialDraft.paymentRequired,
+          p_launch_ends_at: launchEndAt,
+          p_grace_period_days: gracePeriodDays,
+          p_annual_fees: fees,
+        },
+      );
+      if (saveError) throw saveError;
+      if (!(await loadCommercialSettings())) return;
+      setCommercialNotice(commercialCopy.saved);
+    } catch (reason) {
+      setCommercialError(reason instanceof Error ? reason.message : commercialCopy.saveError);
+    } finally {
+      setCommercialSaving(false);
+    }
+  }
+
   useEffect(() => {
     let active = true;
     async function checkAdmin() {
@@ -399,9 +603,10 @@ export default function AdminDashboardScreen() {
       )
         void loadRecords(true);
       else if (section === 'catalog') void loadCatalog();
+      else if (section === 'settings') void loadCommercialSettings();
     }, 0);
     return () => clearTimeout(timer);
-  }, [authorized, section, loadOverview, loadRecords, loadCatalog]);
+  }, [authorized, section, loadOverview, loadRecords, loadCatalog, loadCommercialSettings]);
 
   function chooseSection(next: Section) {
     setSection(next);
@@ -736,68 +941,565 @@ export default function AdminDashboardScreen() {
               </Pressable>
             ))}
           </ScrollView>
-          <ScrollView contentContainerStyle={styles.content}>
-            {error ? (
-              <View style={styles.errorCard}>
-                <Text style={styles.errorText}>{error}</Text>
-                <Pressable
-                  onPress={() => {
-                    if (section === 'overview') void loadOverview();
-                    else if (section === 'catalog') void loadCatalog();
-                    else void loadRecords(true);
-                  }}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.retryText}>{copy.retry}</Text>
-                </Pressable>
-              </View>
-            ) : null}
+          <KeyboardAvoidingView
+            style={styles.keyboardAvoiding}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+              {error ? (
+                <View style={styles.errorCard}>
+                  <Text style={styles.errorText}>{error}</Text>
+                  <Pressable
+                    onPress={() => {
+                      if (section === 'overview') void loadOverview();
+                      else if (section === 'catalog') void loadCatalog();
+                      else void loadRecords(true);
+                    }}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.retryText}>{copy.retry}</Text>
+                  </Pressable>
+                </View>
+              ) : null}
 
-            {section === 'overview' ? (
-              <View>
-                <Text style={styles.sectionTitle}>{copy.overview}</Text>
-                {loading ? (
-                  <ActivityIndicator color="#16804A" />
-                ) : summary ? (
-                  <>
-                    <View style={styles.metrics}>
-                      {[
-                        [copy.totalCustomers, summary.total_customers],
-                        [copy.totalProviders, summary.total_providers],
-                        [copy.pendingApplications, summary.pending_applications],
-                        [copy.verifiedProviders, summary.verified_providers],
-                        [copy.rejectedApplications, summary.rejected_applications],
-                        [copy.activeListings, summary.active_service_listings],
-                        [copy.totalRequests, summary.total_requests],
-                        [copy.activeBookings, summary.active_bookings],
-                        [copy.completedBookings, summary.completed_bookings],
-                        [copy.cancelledBookings, summary.cancelled_bookings],
-                      ].map(([label, value]) => (
-                        <View key={String(label)} style={styles.metricCard}>
-                          <Text style={styles.metricValue}>{value}</Text>
-                          <Text style={styles.metricLabel}>{label}</Text>
-                        </View>
+              {section === 'overview' ? (
+                <View>
+                  <Text style={styles.sectionTitle}>{copy.overview}</Text>
+                  {loading ? (
+                    <ActivityIndicator color="#16804A" />
+                  ) : summary ? (
+                    <>
+                      <View style={styles.metrics}>
+                        {[
+                          [copy.totalCustomers, summary.total_customers],
+                          [copy.totalProviders, summary.total_providers],
+                          [copy.pendingApplications, summary.pending_applications],
+                          [copy.verifiedProviders, summary.verified_providers],
+                          [copy.rejectedApplications, summary.rejected_applications],
+                          [copy.activeListings, summary.active_service_listings],
+                          [copy.totalRequests, summary.total_requests],
+                          [copy.activeBookings, summary.active_bookings],
+                          [copy.completedBookings, summary.completed_bookings],
+                          [copy.cancelledBookings, summary.cancelled_bookings],
+                        ].map(([label, value]) => (
+                          <View key={String(label)} style={styles.metricCard}>
+                            <Text style={styles.metricValue}>{value}</Text>
+                            <Text style={styles.metricLabel}>{label}</Text>
+                          </View>
+                        ))}
+                      </View>
+                      <View style={styles.card}>
+                        <Text style={styles.cardTitle}>{copy.recentActivity}</Text>
+                        {activity.length ? (
+                          activity.map((item) => (
+                            <View key={item.id} style={styles.listRow}>
+                              <View style={styles.rowCopy}>
+                                <Text style={styles.rowTitle}>{String(item.action)}</Text>
+                                <Text style={styles.muted}>
+                                  {String(item.target_type)} ·{' '}
+                                  {formatDate(item.created_at, language)}
+                                </Text>
+                              </View>
+                            </View>
+                          ))
+                        ) : (
+                          <Text style={styles.muted}>{copy.noActivity}</Text>
+                        )}
+                      </View>
+                      <Pressable
+                        style={styles.button}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/admin/provider-verification',
+                            params: { language },
+                          } as Href)
+                        }
+                      >
+                        <Text style={styles.buttonText}>{copy.openReview}</Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <Text style={styles.muted}>{copy.noResults}</Text>
+                  )}
+                </View>
+              ) : null}
+
+              {section === 'providers' || section === 'customers' ? (
+                <View>
+                  <Text style={styles.sectionTitle}>
+                    {section === 'providers' ? copy.providers : copy.customers}
+                  </Text>
+                  <View style={styles.searchRow}>
+                    <TextInput
+                      value={search}
+                      onChangeText={setSearch}
+                      onSubmitEditing={() => {
+                        setAppliedSearch(search.trim());
+                        setRecords([]);
+                      }}
+                      placeholder={copy.search}
+                      placeholderTextColor="#83918A"
+                      style={styles.input}
+                      returnKeyType="search"
+                    />
+                    <Pressable
+                      style={styles.smallButton}
+                      onPress={() => {
+                        setAppliedSearch(search.trim());
+                        setRecords([]);
+                      }}
+                    >
+                      <Text style={styles.buttonText}>{copy.applySearch}</Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={styles.chipRow}>
+                      {statusOptions.map((option) => (
+                        <Pressable
+                          key={option || 'all'}
+                          style={[styles.chip, statusFilter === option && styles.chipSelected]}
+                          onPress={() => {
+                            setStatusFilter(option);
+                            setRecords([]);
+                          }}
+                        >
+                          <Text style={styles.chipText}>{accountStatusLabel(option, copy)}</Text>
+                        </Pressable>
                       ))}
                     </View>
-                    <View style={styles.card}>
-                      <Text style={styles.cardTitle}>{copy.recentActivity}</Text>
-                      {activity.length ? (
-                        activity.map((item) => (
-                          <View key={item.id} style={styles.listRow}>
+                  </ScrollView>
+                  {loading && !records.length ? <ActivityIndicator color="#16804A" /> : null}
+                  {records.length ? (
+                    records.map((raw) => {
+                      const account = raw as Account;
+                      const displayName =
+                        account.professional_name ||
+                        account.display_name ||
+                        account.phone ||
+                        copy.name;
+                      const currentStatus =
+                        section === 'providers'
+                          ? (account.provider_status ?? 'pending')
+                          : account.account_status;
+                      const isSuspended =
+                        section === 'providers'
+                          ? account.provider_status === 'suspended'
+                          : account.account_status === 'suspended';
+                      return (
+                        <View key={account.id} style={styles.card}>
+                          <View style={styles.listRow}>
                             <View style={styles.rowCopy}>
-                              <Text style={styles.rowTitle}>{String(item.action)}</Text>
+                              <Text style={styles.rowTitle}>{displayName}</Text>
+                              {account.email ? (
+                                <Text style={styles.muted}>{account.email}</Text>
+                              ) : null}
+                              {account.phone ? (
+                                <Text style={styles.muted}>{account.phone}</Text>
+                              ) : null}
                               <Text style={styles.muted}>
-                                {String(item.target_type)} · {formatDate(item.created_at, language)}
+                                {copy.status}: {accountStatusLabel(currentStatus, copy)}
                               </Text>
+                              {section === 'providers' ? (
+                                <Text style={styles.muted}>
+                                  {copy.accountStatus}:{' '}
+                                  {accountStatusLabel(account.account_status, copy)}
+                                </Text>
+                              ) : null}
+                              <Text style={styles.muted}>
+                                {formatDate(account.created_at, language)}
+                              </Text>
+                              {account.account_status_reason || account.suspension_reason ? (
+                                <Text style={styles.reasonText}>
+                                  {copy.reason}:{' '}
+                                  {account.account_status_reason || account.suspension_reason}
+                                </Text>
+                              ) : null}
                             </View>
                           </View>
-                        ))
-                      ) : (
-                        <Text style={styles.muted}>{copy.noActivity}</Text>
-                      )}
+                          {section === 'providers' &&
+                          account.provider_status !== 'verified' &&
+                          !isSuspended ? (
+                            <Text style={styles.muted}>{copy.reviewApplications}</Text>
+                          ) : null}
+                          {isSuspended ? (
+                            <Pressable
+                              style={styles.secondaryButton}
+                              onPress={() => void changeAccountStatus(account, false)}
+                            >
+                              <Text style={styles.secondaryButtonText}>{copy.reactivate}</Text>
+                            </Pressable>
+                          ) : section === 'providers' &&
+                            account.provider_status !== 'verified' ? null : (
+                            <Pressable
+                              style={styles.dangerButton}
+                              onPress={() => {
+                                setStatusTarget(account);
+                                setSuspensionReason('');
+                              }}
+                            >
+                              <Text style={styles.buttonText}>{copy.suspend}</Text>
+                            </Pressable>
+                          )}
+                          {section === 'providers' ? (
+                            <>
+                              <Pressable
+                                style={styles.secondaryButton}
+                                onPress={() => void toggleProviderDetails(account)}
+                              >
+                                <Text style={styles.secondaryButtonText}>
+                                  {loadingProviderDetails === account.provider_id
+                                    ? copy.loading
+                                    : copy.viewDetails}
+                                </Text>
+                              </Pressable>
+                              {providerDetails[account.provider_id ?? ''] ? (
+                                <View style={styles.detailsBlock}>
+                                  <Text style={styles.settingLabel}>{copy.profileDetails}</Text>
+                                  {providerDetails[account.provider_id ?? ''].profile.map(
+                                    (detail) => (
+                                      <Text key={detail} style={styles.muted}>
+                                        {detail}
+                                      </Text>
+                                    ),
+                                  )}
+                                  <Text style={styles.settingLabel}>{copy.serviceListings}</Text>
+                                  {providerDetails[account.provider_id ?? ''].services.length ? (
+                                    providerDetails[account.provider_id ?? ''].services.map(
+                                      (service) => (
+                                        <Text key={service} style={styles.muted}>
+                                          {service}
+                                        </Text>
+                                      ),
+                                    )
+                                  ) : (
+                                    <Text style={styles.muted}>{copy.noResults}</Text>
+                                  )}
+                                  <Text style={styles.settingLabel}>{copy.serviceAreas}</Text>
+                                  {providerDetails[account.provider_id ?? ''].areas.length ? (
+                                    providerDetails[account.provider_id ?? ''].areas.map(
+                                      (area, index) => (
+                                        <Text key={`${area}-${index}`} style={styles.muted}>
+                                          {area}
+                                        </Text>
+                                      ),
+                                    )
+                                  ) : (
+                                    <Text style={styles.muted}>{copy.noResults}</Text>
+                                  )}
+                                </View>
+                              ) : null}
+                            </>
+                          ) : null}
+                          {section === 'customers' ? (
+                            <>
+                              <Pressable
+                                style={styles.secondaryButton}
+                                onPress={() => void toggleCustomerDetails(account)}
+                              >
+                                <Text style={styles.secondaryButtonText}>
+                                  {loadingCustomerDetails === account.profile_id
+                                    ? copy.loading
+                                    : copy.customerActivity}
+                                </Text>
+                              </Pressable>
+                              {customerDetails[account.profile_id] ? (
+                                <View style={styles.detailsBlock}>
+                                  <Text style={styles.muted}>
+                                    {copy.requestCount}:{' '}
+                                    {customerDetails[account.profile_id].requests}
+                                  </Text>
+                                  <Text style={styles.muted}>
+                                    {copy.bookingCount}:{' '}
+                                    {customerDetails[account.profile_id].bookings}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </View>
+                      );
+                    })
+                  ) : !loading ? (
+                    <Text style={styles.muted}>{copy.noResults}</Text>
+                  ) : null}
+                  {hasMore ? (
+                    <Pressable
+                      style={styles.secondaryButton}
+                      onPress={() => void loadRecords(false)}
+                    >
+                      <Text style={styles.secondaryButtonText}>
+                        {loading ? copy.loading : copy.loadMore}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {section === 'catalog' ? (
+                <View>
+                  <Text style={styles.sectionTitle}>{copy.catalog}</Text>
+                  <View style={styles.chipRow}>
+                    {(['category', 'profession', 'service'] as const).map((kind) => (
+                      <Pressable
+                        key={kind}
+                        style={[styles.chip, catalogType === kind && styles.chipSelected]}
+                        onPress={() => setCatalogType(kind)}
+                      >
+                        <Text style={styles.chipText}>{copy[kind]}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <Pressable style={styles.button} onPress={() => startCatalogEdit(null)}>
+                    <Text style={styles.buttonText}>{copy.addItem}</Text>
+                  </Pressable>
+                  {loading && !catalogItems.length ? <ActivityIndicator color="#16804A" /> : null}
+                  {catalogItems.map((item) => (
+                    <Pressable
+                      key={item.id}
+                      style={styles.card}
+                      onPress={() => startCatalogEdit(item)}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.rowTitle}>{item.name}</Text>
+                      <Text style={styles.muted}>{item.slug}</Text>
+                      {item.description ? (
+                        <Text style={styles.muted}>{item.description}</Text>
+                      ) : null}
+                      <Text style={item.is_active ? styles.activeText : styles.inactiveText}>
+                        {item.is_active ? copy.enabled : copy.disabled} · {copy.editItem}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {!loading && !catalogItems.length ? (
+                    <Text style={styles.muted}>{copy.noResults}</Text>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {section === 'marketplace' ? (
+                <View>
+                  <Text style={styles.sectionTitle}>{copy.marketplace}</Text>
+                  <View style={styles.chipRow}>
+                    {(['requests', 'bookings'] as const).map((kind) => (
+                      <Pressable
+                        key={kind}
+                        style={[styles.chip, marketplaceKind === kind && styles.chipSelected]}
+                        onPress={() => {
+                          setMarketplaceKind(kind);
+                          setStatusFilter('');
+                          setRecords([]);
+                        }}
+                      >
+                        <Text style={styles.chipText}>{copy[kind]}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={styles.chipRow}>
+                      {statusOptions.map((status) => (
+                        <Pressable
+                          key={status || 'all'}
+                          style={[styles.chip, statusFilter === status && styles.chipSelected]}
+                          onPress={() => {
+                            setStatusFilter(status);
+                            setRecords([]);
+                          }}
+                        >
+                          <Text style={styles.chipText}>
+                            {status
+                              ? marketplaceStatusLabel(status, marketplaceKind, copy)
+                              : copy.all}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </ScrollView>
+                  {loading && !records.length ? <ActivityIndicator color="#16804A" /> : null}
+                  {records.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <Text style={styles.rowTitle}>
+                        {marketplaceKind === 'requests' ? copy.requestDescription : copy.booking}
+                      </Text>
+                      <Text style={styles.bodyText}>
+                        {marketplaceKind === 'requests'
+                          ? String(item.description ?? '')
+                          : `${String(item.scheduled_date ?? '')} ${String(item.scheduled_time ?? '')}`}
+                      </Text>
+                      <Text style={styles.muted}>
+                        {copy.status}:{' '}
+                        {marketplaceStatusLabel(String(item.status ?? ''), marketplaceKind, copy)}
+                      </Text>
+                      <Text style={styles.muted}>
+                        {copy.created}: {formatDate(item.created_at, language)}
+                      </Text>
+                      <Text style={styles.muted}>
+                        {copy.customer}: {String(item.customer_name ?? item.customer_id ?? '')}
+                      </Text>
+                      {item.provider_id ? (
+                        <Text style={styles.muted}>
+                          {copy.provider}: {String(item.provider_name ?? item.provider_id)}
+                        </Text>
+                      ) : null}
+                      <Text style={styles.muted}>
+                        {copy.serviceLabel}: {String(item.service_name ?? item.service_id ?? '')}
+                      </Text>
+                    </View>
+                  ))}
+                  {!loading && !records.length ? (
+                    <Text style={styles.muted}>{copy.noMarketplaceRecords}</Text>
+                  ) : null}
+                  {hasMore ? (
+                    <Pressable
+                      style={styles.secondaryButton}
+                      onPress={() => void loadRecords(false)}
+                    >
+                      <Text style={styles.secondaryButtonText}>
+                        {loading ? copy.loading : copy.loadMore}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {section === 'reports' ? (
+                <View>
+                  <Text style={styles.sectionTitle}>{copy.reports}</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={styles.chipRow}>
+                      {statusOptions.map((status) => (
+                        <Pressable
+                          key={status || 'all'}
+                          style={[styles.chip, statusFilter === status && styles.chipSelected]}
+                          onPress={() => {
+                            setStatusFilter(status);
+                            setRecords([]);
+                          }}
+                        >
+                          <Text style={styles.chipText}>
+                            {status ? reportStatusLabel(status, copy) : copy.all}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </ScrollView>
+                  {loading && !records.length ? <ActivityIndicator color="#16804A" /> : null}
+                  {records.map((report) => (
+                    <View key={report.id} style={styles.card}>
+                      <Text style={styles.rowTitle}>{String(report.reason)}</Text>
+                      <Text style={styles.muted}>
+                        {copy.status}: {reportStatusLabel(String(report.status), copy)}
+                      </Text>
+                      <Text style={styles.muted}>
+                        {copy.reporter}: {String(report.reporter_id)}
+                      </Text>
+                      {report.reported_user_id ? (
+                        <Text style={styles.muted}>
+                          {copy.reportedUser}: {String(report.reported_user_id)}
+                        </Text>
+                      ) : null}
+                      {report.booking_id ? (
+                        <Text style={styles.muted}>
+                          {copy.booking}: {String(report.booking_id)}
+                        </Text>
+                      ) : null}
+                      {report.description ? (
+                        <Text style={styles.bodyText}>{String(report.description)}</Text>
+                      ) : null}
+                      <View style={styles.chipRow}>
+                        {REPORT_STATUSES.filter((status) => status !== report.status).map(
+                          (status) => (
+                            <Pressable
+                              key={status}
+                              style={styles.secondaryButton}
+                              onPress={() => void updateReport(report.id, status)}
+                            >
+                              <Text style={styles.secondaryButtonText}>
+                                {reportStatusLabel(status, copy)}
+                              </Text>
+                            </Pressable>
+                          ),
+                        )}
+                      </View>
+                    </View>
+                  ))}
+                  {!loading && !records.length ? (
+                    <Text style={styles.muted}>{copy.noReports}</Text>
+                  ) : null}
+                  {hasMore ? (
+                    <Pressable
+                      style={styles.secondaryButton}
+                      onPress={() => void loadRecords(false)}
+                    >
+                      <Text style={styles.secondaryButtonText}>
+                        {loading ? copy.loading : copy.loadMore}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {section === 'audit' ? (
+                <View>
+                  <Text style={styles.sectionTitle}>{copy.audit}</Text>
+                  {loading ? <ActivityIndicator color="#16804A" /> : null}
+                  {records.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <Text style={styles.rowTitle}>{String(item.action)}</Text>
+                      <Text style={styles.muted}>
+                        {String(item.target_type)} · {String(item.target_id ?? '')}
+                      </Text>
+                      <Text style={styles.muted}>{formatDate(item.created_at, language)}</Text>
+                    </View>
+                  ))}
+                  {!loading && !records.length ? (
+                    <Text style={styles.muted}>{copy.noAudit}</Text>
+                  ) : null}
+                  {hasMore ? (
+                    <Pressable
+                      style={styles.secondaryButton}
+                      onPress={() => void loadRecords(false)}
+                    >
+                      <Text style={styles.secondaryButtonText}>
+                        {loading ? copy.loading : copy.loadMore}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {section === 'settings' ? (
+                <>
+                  <View style={styles.card}>
+                    <Text style={styles.sectionTitle}>{copy.settings}</Text>
+                    <Text style={styles.muted}>{copy.signedInAs}</Text>
+                    <Text style={styles.rowTitle}>{sessionEmail}</Text>
+                    <Text style={styles.settingLabel}>{copy.language}</Text>
+                    <View style={styles.chipRow}>
+                      {(['en', 'fr'] as const).map((option) => (
+                        <Pressable
+                          key={option}
+                          style={[styles.chip, language === option && styles.chipSelected]}
+                          onPress={() => setLanguage(option)}
+                        >
+                          <Text style={styles.chipText}>
+                            {option === 'en' ? strings.english : strings.french}
+                          </Text>
+                        </Pressable>
+                      ))}
                     </View>
                     <Pressable
-                      style={styles.button}
+                      style={styles.secondaryButton}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/notifications/preferences',
+                          params: { language },
+                        } as Href)
+                      }
+                    >
+                      <Text style={styles.secondaryButtonText}>{copy.notificationSettings}</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.secondaryButton}
                       onPress={() =>
                         router.push({
                           pathname: '/admin/provider-verification',
@@ -805,491 +1507,204 @@ export default function AdminDashboardScreen() {
                         } as Href)
                       }
                     >
-                      <Text style={styles.buttonText}>{copy.openReview}</Text>
+                      <Text style={styles.secondaryButtonText}>{copy.openReview}</Text>
                     </Pressable>
-                  </>
-                ) : (
-                  <Text style={styles.muted}>{copy.noResults}</Text>
-                )}
-              </View>
-            ) : null}
-
-            {section === 'providers' || section === 'customers' ? (
-              <View>
-                <Text style={styles.sectionTitle}>
-                  {section === 'providers' ? copy.providers : copy.customers}
-                </Text>
-                <View style={styles.searchRow}>
-                  <TextInput
-                    value={search}
-                    onChangeText={setSearch}
-                    onSubmitEditing={() => {
-                      setAppliedSearch(search.trim());
-                      setRecords([]);
-                    }}
-                    placeholder={copy.search}
-                    placeholderTextColor="#83918A"
-                    style={styles.input}
-                    returnKeyType="search"
-                  />
-                  <Pressable
-                    style={styles.smallButton}
-                    onPress={() => {
-                      setAppliedSearch(search.trim());
-                      setRecords([]);
-                    }}
-                  >
-                    <Text style={styles.buttonText}>{copy.applySearch}</Text>
-                  </Pressable>
-                </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={styles.chipRow}>
-                    {statusOptions.map((option) => (
-                      <Pressable
-                        key={option || 'all'}
-                        style={[styles.chip, statusFilter === option && styles.chipSelected]}
-                        onPress={() => {
-                          setStatusFilter(option);
-                          setRecords([]);
-                        }}
-                      >
-                        <Text style={styles.chipText}>{accountStatusLabel(option, copy)}</Text>
-                      </Pressable>
-                    ))}
+                    <Pressable style={styles.dangerButton} onPress={() => void signOut()}>
+                      <Text style={styles.buttonText}>{copy.signOut}</Text>
+                    </Pressable>
                   </View>
-                </ScrollView>
-                {loading && !records.length ? <ActivityIndicator color="#16804A" /> : null}
-                {records.length ? (
-                  records.map((raw) => {
-                    const account = raw as Account;
-                    const displayName =
-                      account.professional_name ||
-                      account.display_name ||
-                      account.phone ||
-                      copy.name;
-                    const currentStatus =
-                      section === 'providers'
-                        ? (account.provider_status ?? 'pending')
-                        : account.account_status;
-                    const isSuspended =
-                      section === 'providers'
-                        ? account.provider_status === 'suspended'
-                        : account.account_status === 'suspended';
-                    return (
-                      <View key={account.id} style={styles.card}>
-                        <View style={styles.listRow}>
-                          <View style={styles.rowCopy}>
-                            <Text style={styles.rowTitle}>{displayName}</Text>
-                            {account.email ? (
-                              <Text style={styles.muted}>{account.email}</Text>
-                            ) : null}
-                            {account.phone ? (
-                              <Text style={styles.muted}>{account.phone}</Text>
-                            ) : null}
-                            <Text style={styles.muted}>
-                              {copy.status}: {accountStatusLabel(currentStatus, copy)}
-                            </Text>
-                            {section === 'providers' ? (
-                              <Text style={styles.muted}>
-                                {copy.accountStatus}:{' '}
-                                {accountStatusLabel(account.account_status, copy)}
-                              </Text>
-                            ) : null}
-                            <Text style={styles.muted}>
-                              {formatDate(account.created_at, language)}
-                            </Text>
-                            {account.account_status_reason || account.suspension_reason ? (
-                              <Text style={styles.reasonText}>
-                                {copy.reason}:{' '}
-                                {account.account_status_reason || account.suspension_reason}
-                              </Text>
-                            ) : null}
-                          </View>
+
+                  <View style={styles.card}>
+                    <Text style={styles.sectionTitle}>{commercialCopy.title}</Text>
+                    {commercialLoading ? (
+                      <ActivityIndicator color="#16804A" />
+                    ) : commercialDraft ? (
+                      <>
+                        <View style={styles.switchRow}>
+                          <Text style={styles.bodyText}>{commercialCopy.freeLaunchEnabled}</Text>
+                          <Switch
+                            value={commercialDraft.freeLaunchEnabled}
+                            onValueChange={(value) =>
+                              setCommercialDraft((current) =>
+                                current ? { ...current, freeLaunchEnabled: value } : current,
+                              )
+                            }
+                            trackColor={{ true: '#16804A' }}
+                          />
                         </View>
-                        {section === 'providers' &&
-                        account.provider_status !== 'verified' &&
-                        !isSuspended ? (
-                          <Text style={styles.muted}>{copy.reviewApplications}</Text>
-                        ) : null}
-                        {isSuspended ? (
-                          <Pressable
-                            style={styles.secondaryButton}
-                            onPress={() => void changeAccountStatus(account, false)}
-                          >
-                            <Text style={styles.secondaryButtonText}>{copy.reactivate}</Text>
-                          </Pressable>
-                        ) : section === 'providers' &&
-                          account.provider_status !== 'verified' ? null : (
-                          <Pressable
-                            style={styles.dangerButton}
-                            onPress={() => {
-                              setStatusTarget(account);
-                              setSuspensionReason('');
-                            }}
-                          >
-                            <Text style={styles.buttonText}>{copy.suspend}</Text>
-                          </Pressable>
-                        )}
-                        {section === 'providers' ? (
-                          <>
-                            <Pressable
-                              style={styles.secondaryButton}
-                              onPress={() => void toggleProviderDetails(account)}
-                            >
-                              <Text style={styles.secondaryButtonText}>
-                                {loadingProviderDetails === account.provider_id
-                                  ? copy.loading
-                                  : copy.viewDetails}
-                              </Text>
-                            </Pressable>
-                            {providerDetails[account.provider_id ?? ''] ? (
-                              <View style={styles.detailsBlock}>
-                                <Text style={styles.settingLabel}>{copy.profileDetails}</Text>
-                                {providerDetails[account.provider_id ?? ''].profile.map(
-                                  (detail) => (
-                                    <Text key={detail} style={styles.muted}>
-                                      {detail}
-                                    </Text>
-                                  ),
-                                )}
-                                <Text style={styles.settingLabel}>{copy.serviceListings}</Text>
-                                {providerDetails[account.provider_id ?? ''].services.length ? (
-                                  providerDetails[account.provider_id ?? ''].services.map(
-                                    (service) => (
-                                      <Text key={service} style={styles.muted}>
-                                        {service}
-                                      </Text>
-                                    ),
+                        <View style={styles.switchRow}>
+                          <Text style={styles.bodyText}>{commercialCopy.paymentRequired}</Text>
+                          <Switch
+                            value={commercialDraft.paymentRequired}
+                            onValueChange={(value) =>
+                              setCommercialDraft((current) =>
+                                current ? { ...current, paymentRequired: value } : current,
+                              )
+                            }
+                            trackColor={{ true: '#16804A' }}
+                          />
+                        </View>
+                        <Text style={styles.settingLabel}>{commercialCopy.launchEndDate}</Text>
+                        <TextInput
+                          style={[styles.input, styles.commercialInput]}
+                          value={commercialDraft.launchEndDate}
+                          onChangeText={(value) =>
+                            setCommercialDraft((current) =>
+                              current ? { ...current, launchEndDate: value } : current,
+                            )
+                          }
+                          placeholder="YYYY-MM-DD"
+                          autoCapitalize="none"
+                          maxLength={10}
+                        />
+                        <Text style={styles.muted}>{commercialCopy.launchEndDateHint}</Text>
+                        <Text style={styles.settingLabel}>{commercialCopy.gracePeriodDays}</Text>
+                        <TextInput
+                          style={[styles.input, styles.commercialInput]}
+                          value={commercialDraft.gracePeriodDays}
+                          onChangeText={(value) =>
+                            setCommercialDraft((current) =>
+                              current ? { ...current, gracePeriodDays: value } : current,
+                            )
+                          }
+                          keyboardType="number-pad"
+                          maxLength={3}
+                        />
+                        <Text style={styles.sectionTitle}>{commercialCopy.annualFees}</Text>
+                        {(
+                          [
+                            ['service_provider', commercialCopy.serviceProvider],
+                            ['business', commercialCopy.business],
+                            ['transportation', commercialCopy.transportation],
+                            ['restaurant', commercialCopy.restaurant],
+                          ] as const
+                        ).map(([providerType, label]) => (
+                          <View key={providerType} style={styles.feeField}>
+                            <Text style={styles.settingLabel}>{label}</Text>
+                            <View style={styles.feeInputRow}>
+                              <TextInput
+                                style={[styles.input, styles.feeInput]}
+                                value={commercialDraft.annualFees[providerType]}
+                                onChangeText={(value) =>
+                                  setCommercialDraft((current) =>
+                                    current
+                                      ? {
+                                          ...current,
+                                          annualFees: {
+                                            ...current.annualFees,
+                                            [providerType]: value,
+                                          },
+                                        }
+                                      : current,
                                   )
-                                ) : (
-                                  <Text style={styles.muted}>{copy.noResults}</Text>
-                                )}
-                                <Text style={styles.settingLabel}>{copy.serviceAreas}</Text>
-                                {providerDetails[account.provider_id ?? ''].areas.length ? (
-                                  providerDetails[account.provider_id ?? ''].areas.map(
-                                    (area, index) => (
-                                      <Text key={`${area}-${index}`} style={styles.muted}>
-                                        {area}
-                                      </Text>
-                                    ),
-                                  )
-                                ) : (
-                                  <Text style={styles.muted}>{copy.noResults}</Text>
-                                )}
-                              </View>
-                            ) : null}
-                          </>
+                                }
+                                keyboardType="number-pad"
+                                maxLength={10}
+                              />
+                              <Text style={styles.feeCurrency}>{commercialCopy.xaf}</Text>
+                            </View>
+                          </View>
+                        ))}
+                        {commercialError ? (
+                          <Text style={styles.errorText}>{commercialError}</Text>
                         ) : null}
-                        {section === 'customers' ? (
-                          <>
-                            <Pressable
-                              style={styles.secondaryButton}
-                              onPress={() => void toggleCustomerDetails(account)}
-                            >
-                              <Text style={styles.secondaryButtonText}>
-                                {loadingCustomerDetails === account.profile_id
-                                  ? copy.loading
-                                  : copy.customerActivity}
-                              </Text>
-                            </Pressable>
-                            {customerDetails[account.profile_id] ? (
-                              <View style={styles.detailsBlock}>
-                                <Text style={styles.muted}>
-                                  {copy.requestCount}:{' '}
-                                  {customerDetails[account.profile_id].requests}
-                                </Text>
-                                <Text style={styles.muted}>
-                                  {copy.bookingCount}:{' '}
-                                  {customerDetails[account.profile_id].bookings}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </>
+                        {commercialNotice ? (
+                          <Text style={styles.successText}>{commercialNotice}</Text>
                         ) : null}
-                      </View>
-                    );
-                  })
-                ) : !loading ? (
-                  <Text style={styles.muted}>{copy.noResults}</Text>
-                ) : null}
-                {hasMore ? (
-                  <Pressable style={styles.secondaryButton} onPress={() => void loadRecords(false)}>
-                    <Text style={styles.secondaryButtonText}>
-                      {loading ? copy.loading : copy.loadMore}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-
-            {section === 'catalog' ? (
-              <View>
-                <Text style={styles.sectionTitle}>{copy.catalog}</Text>
-                <View style={styles.chipRow}>
-                  {(['category', 'profession', 'service'] as const).map((kind) => (
-                    <Pressable
-                      key={kind}
-                      style={[styles.chip, catalogType === kind && styles.chipSelected]}
-                      onPress={() => setCatalogType(kind)}
-                    >
-                      <Text style={styles.chipText}>{copy[kind]}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <Pressable style={styles.button} onPress={() => startCatalogEdit(null)}>
-                  <Text style={styles.buttonText}>{copy.addItem}</Text>
-                </Pressable>
-                {loading && !catalogItems.length ? <ActivityIndicator color="#16804A" /> : null}
-                {catalogItems.map((item) => (
-                  <Pressable
-                    key={item.id}
-                    style={styles.card}
-                    onPress={() => startCatalogEdit(item)}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.rowTitle}>{item.name}</Text>
-                    <Text style={styles.muted}>{item.slug}</Text>
-                    {item.description ? <Text style={styles.muted}>{item.description}</Text> : null}
-                    <Text style={item.is_active ? styles.activeText : styles.inactiveText}>
-                      {item.is_active ? copy.enabled : copy.disabled} · {copy.editItem}
-                    </Text>
-                  </Pressable>
-                ))}
-                {!loading && !catalogItems.length ? (
-                  <Text style={styles.muted}>{copy.noResults}</Text>
-                ) : null}
-              </View>
-            ) : null}
-
-            {section === 'marketplace' ? (
-              <View>
-                <Text style={styles.sectionTitle}>{copy.marketplace}</Text>
-                <View style={styles.chipRow}>
-                  {(['requests', 'bookings'] as const).map((kind) => (
-                    <Pressable
-                      key={kind}
-                      style={[styles.chip, marketplaceKind === kind && styles.chipSelected]}
-                      onPress={() => {
-                        setMarketplaceKind(kind);
-                        setStatusFilter('');
-                        setRecords([]);
-                      }}
-                    >
-                      <Text style={styles.chipText}>{copy[kind]}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={styles.chipRow}>
-                    {statusOptions.map((status) => (
-                      <Pressable
-                        key={status || 'all'}
-                        style={[styles.chip, statusFilter === status && styles.chipSelected]}
-                        onPress={() => {
-                          setStatusFilter(status);
-                          setRecords([]);
-                        }}
-                      >
-                        <Text style={styles.chipText}>
-                          {status
-                            ? marketplaceStatusLabel(status, marketplaceKind, copy)
-                            : copy.all}
+                        <Pressable
+                          style={styles.button}
+                          onPress={() => void saveCommercialSettings()}
+                          disabled={commercialSaving}
+                        >
+                          <Text style={styles.buttonText}>
+                            {commercialSaving ? commercialCopy.saving : commercialCopy.save}
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={styles.errorText}>
+                          {commercialError || commercialCopy.loadError}
                         </Text>
-                      </Pressable>
-                    ))}
+                        <Pressable
+                          style={styles.secondaryButton}
+                          onPress={() => void loadCommercialSettings()}
+                        >
+                          <Text style={styles.secondaryButtonText}>{copy.retry}</Text>
+                        </Pressable>
+                      </>
+                    )}
                   </View>
-                </ScrollView>
-                {loading && !records.length ? <ActivityIndicator color="#16804A" /> : null}
-                {records.map((item) => (
-                  <View key={item.id} style={styles.card}>
-                    <Text style={styles.rowTitle}>
-                      {marketplaceKind === 'requests' ? copy.requestDescription : copy.booking}
-                    </Text>
-                    <Text style={styles.bodyText}>
-                      {marketplaceKind === 'requests'
-                        ? String(item.description ?? '')
-                        : `${String(item.scheduled_date ?? '')} ${String(item.scheduled_time ?? '')}`}
-                    </Text>
-                    <Text style={styles.muted}>
-                      {copy.status}:{' '}
-                      {marketplaceStatusLabel(String(item.status ?? ''), marketplaceKind, copy)}
-                    </Text>
-                    <Text style={styles.muted}>
-                      {copy.created}: {formatDate(item.created_at, language)}
-                    </Text>
-                    <Text style={styles.muted}>
-                      {copy.customer}: {String(item.customer_name ?? item.customer_id ?? '')}
-                    </Text>
-                    {item.provider_id ? (
-                      <Text style={styles.muted}>
-                        {copy.provider}: {String(item.provider_name ?? item.provider_id)}
-                      </Text>
-                    ) : null}
-                    <Text style={styles.muted}>
-                      {copy.serviceLabel}: {String(item.service_name ?? item.service_id ?? '')}
-                    </Text>
-                  </View>
-                ))}
-                {!loading && !records.length ? (
-                  <Text style={styles.muted}>{copy.noMarketplaceRecords}</Text>
-                ) : null}
-                {hasMore ? (
-                  <Pressable style={styles.secondaryButton} onPress={() => void loadRecords(false)}>
-                    <Text style={styles.secondaryButtonText}>
-                      {loading ? copy.loading : copy.loadMore}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
 
-            {section === 'reports' ? (
-              <View>
-                <Text style={styles.sectionTitle}>{copy.reports}</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={styles.chipRow}>
-                    {statusOptions.map((status) => (
-                      <Pressable
-                        key={status || 'all'}
-                        style={[styles.chip, statusFilter === status && styles.chipSelected]}
-                        onPress={() => {
-                          setStatusFilter(status);
-                          setRecords([]);
-                        }}
-                      >
-                        <Text style={styles.chipText}>
-                          {status ? reportStatusLabel(status, copy) : copy.all}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </ScrollView>
-                {loading && !records.length ? <ActivityIndicator color="#16804A" /> : null}
-                {records.map((report) => (
-                  <View key={report.id} style={styles.card}>
-                    <Text style={styles.rowTitle}>{String(report.reason)}</Text>
-                    <Text style={styles.muted}>
-                      {copy.status}: {reportStatusLabel(String(report.status), copy)}
-                    </Text>
-                    <Text style={styles.muted}>
-                      {copy.reporter}: {String(report.reporter_id)}
-                    </Text>
-                    {report.reported_user_id ? (
-                      <Text style={styles.muted}>
-                        {copy.reportedUser}: {String(report.reported_user_id)}
-                      </Text>
+                  <View style={styles.card}>
+                    <Text style={styles.sectionTitle}>{commercialCopy.subscriptionTitle}</Text>
+                    {commercialError ? (
+                      <Text style={styles.errorText}>{commercialError}</Text>
                     ) : null}
-                    {report.booking_id ? (
-                      <Text style={styles.muted}>
-                        {copy.booking}: {String(report.booking_id)}
-                      </Text>
+                    {commercialLoading && !subscriptionRows.length ? (
+                      <ActivityIndicator color="#16804A" />
                     ) : null}
-                    {report.description ? (
-                      <Text style={styles.bodyText}>{String(report.description)}</Text>
-                    ) : null}
-                    <View style={styles.chipRow}>
-                      {REPORT_STATUSES.filter((status) => status !== report.status).map(
-                        (status) => (
-                          <Pressable
-                            key={status}
-                            style={styles.secondaryButton}
-                            onPress={() => void updateReport(report.id, status)}
-                          >
-                            <Text style={styles.secondaryButtonText}>
-                              {reportStatusLabel(status, copy)}
+                    {subscriptionRows.map((row) => {
+                      const providerTypeLabels: Record<CommercialProviderType, string> = {
+                        service_provider: commercialCopy.serviceProvider,
+                        business: commercialCopy.business,
+                        transportation: commercialCopy.transportation,
+                        restaurant: commercialCopy.restaurant,
+                      };
+                      const subscriptionStatus =
+                        commercialCopy.statuses[
+                          row.subscription_status as keyof typeof commercialCopy.statuses
+                        ] ?? row.subscription_status;
+                      const publicationStatus =
+                        commercialCopy.publicationStatuses[
+                          row.publication_status as keyof typeof commercialCopy.publicationStatuses
+                        ] ?? row.publication_status;
+                      return (
+                        <View key={row.provider_id} style={styles.subscriptionRow}>
+                          <Text style={styles.rowTitle}>{row.provider_name}</Text>
+                          <Text style={styles.bodyText}>
+                            {commercialCopy.type}: {providerTypeLabels[row.provider_type]}
+                          </Text>
+                          <Text style={styles.bodyText}>
+                            {commercialCopy.verification}:{' '}
+                            {accountStatusLabel(row.verification_status, copy)}
+                          </Text>
+                          <Text style={styles.bodyText}>
+                            {commercialCopy.publication}: {publicationStatus}
+                          </Text>
+                          <Text style={styles.subscriptionStatus}>{subscriptionStatus}</Text>
+                          <Text style={styles.bodyText}>
+                            {commercialCopy.annualFees}: {row.annual_fee_xaf} {commercialCopy.xaf}
+                          </Text>
+                          {row.paid_until ? (
+                            <Text style={styles.muted}>
+                              {commercialCopy.paidUntil}: {formatDate(row.paid_until, language)}
                             </Text>
-                          </Pressable>
-                        ),
-                      )}
-                    </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                    {!commercialLoading && !commercialError && !subscriptionRows.length ? (
+                      <Text style={styles.muted}>{commercialCopy.noProviders}</Text>
+                    ) : null}
+                    {subscriptionHasMore ? (
+                      <Pressable
+                        style={styles.secondaryButton}
+                        onPress={() => void loadMoreProviderSubscriptions()}
+                        disabled={subscriptionLoadingMore}
+                      >
+                        <Text style={styles.secondaryButtonText}>
+                          {subscriptionLoadingMore
+                            ? commercialCopy.loading
+                            : commercialCopy.loadMore}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
-                ))}
-                {!loading && !records.length ? (
-                  <Text style={styles.muted}>{copy.noReports}</Text>
-                ) : null}
-                {hasMore ? (
-                  <Pressable style={styles.secondaryButton} onPress={() => void loadRecords(false)}>
-                    <Text style={styles.secondaryButtonText}>
-                      {loading ? copy.loading : copy.loadMore}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-
-            {section === 'audit' ? (
-              <View>
-                <Text style={styles.sectionTitle}>{copy.audit}</Text>
-                {loading ? <ActivityIndicator color="#16804A" /> : null}
-                {records.map((item) => (
-                  <View key={item.id} style={styles.card}>
-                    <Text style={styles.rowTitle}>{String(item.action)}</Text>
-                    <Text style={styles.muted}>
-                      {String(item.target_type)} · {String(item.target_id ?? '')}
-                    </Text>
-                    <Text style={styles.muted}>{formatDate(item.created_at, language)}</Text>
-                  </View>
-                ))}
-                {!loading && !records.length ? (
-                  <Text style={styles.muted}>{copy.noAudit}</Text>
-                ) : null}
-                {hasMore ? (
-                  <Pressable style={styles.secondaryButton} onPress={() => void loadRecords(false)}>
-                    <Text style={styles.secondaryButtonText}>
-                      {loading ? copy.loading : copy.loadMore}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-
-            {section === 'settings' ? (
-              <View style={styles.card}>
-                <Text style={styles.sectionTitle}>{copy.settings}</Text>
-                <Text style={styles.muted}>{copy.signedInAs}</Text>
-                <Text style={styles.rowTitle}>{sessionEmail}</Text>
-                <Text style={styles.settingLabel}>{copy.language}</Text>
-                <View style={styles.chipRow}>
-                  {(['en', 'fr'] as const).map((option) => (
-                    <Pressable
-                      key={option}
-                      style={[styles.chip, language === option && styles.chipSelected]}
-                      onPress={() => setLanguage(option)}
-                    >
-                      <Text style={styles.chipText}>
-                        {option === 'en' ? strings.english : strings.french}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <Pressable
-                  style={styles.secondaryButton}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/notifications/preferences',
-                      params: { language },
-                    } as Href)
-                  }
-                >
-                  <Text style={styles.secondaryButtonText}>{copy.notificationSettings}</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.secondaryButton}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/admin/provider-verification',
-                      params: { language },
-                    } as Href)
-                  }
-                >
-                  <Text style={styles.secondaryButtonText}>{copy.openReview}</Text>
-                </Pressable>
-                <Pressable style={styles.dangerButton} onPress={() => void signOut()}>
-                  <Text style={styles.buttonText}>{copy.signOut}</Text>
-                </Pressable>
-              </View>
-            ) : null}
-          </ScrollView>
+                </>
+              ) : null}
+            </ScrollView>
+          </KeyboardAvoidingView>
         </>
       )}
 
@@ -1475,6 +1890,7 @@ const styles = StyleSheet.create({
   navText: { color: '#536159', fontSize: 13, fontWeight: '700' },
   navTextActive: { color: '#FFFFFF' },
   content: { padding: 18, paddingBottom: 44, gap: 14 },
+  keyboardAvoiding: { flex: 1 },
   sectionTitle: { color: '#17251D', fontSize: 21, fontWeight: '800', marginBottom: 12 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
   metricCard: {
@@ -1503,6 +1919,7 @@ const styles = StyleSheet.create({
   detailsBlock: { borderTopWidth: 1, borderTopColor: '#E4EAE6', marginTop: 6, paddingTop: 8 },
   errorCard: { padding: 14, backgroundColor: '#FDEDEC', borderRadius: 12, marginBottom: 12 },
   errorText: { color: '#9D2D24', fontSize: 14, marginBottom: 8 },
+  successText: { color: '#176B42', fontSize: 14, marginBottom: 8 },
   retryText: { color: '#176B42', fontWeight: '800', paddingVertical: 5 },
   button: {
     backgroundColor: '#16804A',
@@ -1542,6 +1959,19 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     color: '#17251D',
   },
+  commercialInput: { flex: 0 },
+  feeField: { marginBottom: 4 },
+  feeInputRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  feeInput: { flex: 1 },
+  feeCurrency: { color: '#536159', fontWeight: '700' },
+  subscriptionRow: {
+    borderTopWidth: 1,
+    borderTopColor: '#E4EAE6',
+    paddingTop: 10,
+    marginTop: 4,
+    gap: 3,
+  },
+  subscriptionStatus: { color: '#176B42', fontWeight: '800', fontSize: 14 },
   smallButton: {
     backgroundColor: '#16804A',
     borderRadius: 9,

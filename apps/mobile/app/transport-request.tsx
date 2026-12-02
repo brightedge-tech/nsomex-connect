@@ -74,11 +74,7 @@ export default function TransportRequestScreen() {
 
   function applyPoint(location: ConfirmedLocation) {
     const point = { latitude: location.latitude, longitude: location.longitude };
-    const address = [
-      location.address?.city,
-      location.address?.region,
-      location.address?.country,
-    ]
+    const address = [location.address?.city, location.address?.region, location.address?.country]
       .filter(Boolean)
       .join(', ');
     if (mapTarget === 'pickup') {
@@ -210,14 +206,16 @@ export default function TransportRequestScreen() {
               '{preference}',
               contactOptions.find((option) => option.value === contactPreference)?.label ?? '',
             ),
-            normalizedPhone
-              ? copy.contactPhoneSummary.replace('{phone}', normalizedPhone)
-              : '',
+            normalizedPhone ? copy.contactPhoneSummary.replace('{phone}', normalizedPhone) : '',
             instructions.trim(),
           ]
             .filter(Boolean)
             .join('\n'),
         );
+      if (message.length > 5000) {
+        setError(copy.messageTooLong);
+        return;
+      }
       const conversationId = await startMarketplaceInquiry({
         id: inquiryId,
         providerId,
@@ -270,201 +268,199 @@ export default function TransportRequestScreen() {
       </View>
       <KeyboardAvoidingView
         style={styles.keyboardAvoiding}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
-        <Text style={styles.brand}>NSOMEX CONNECT</Text>
-        <Text style={styles.title}>{copy.title}</Text>
-        <Text style={styles.subtitle}>{copy.subtitle}</Text>
-        {loading ? (
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color="#119B89" />
-          </View>
-        ) : (
-          <View style={styles.card}>
-            {providerName ? <Text style={styles.provider}>{providerName}</Text> : null}
-            {vehicleDescription ? <Text style={styles.vehicle}>{vehicleDescription}</Text> : null}
-            {providerAvailability ? (
-              <Text style={styles.availability}>
-                {providerAvailability === 'available'
-                  ? getTranslations(language).providerDetail.available
-                  : providerAvailability === 'busy'
-                    ? getTranslations(language).providerDetail.busy
-                    : getTranslations(language).providerDetail.unavailable}
-              </Text>
-            ) : null}
-            <InlineSelect
-              label={copy.kind}
-              value={transportKind}
-              options={transportOptions}
-              onChange={(value) => {
-                if (
-                  value === 'ride' ||
-                  value === 'delivery' ||
-                  value === 'cargo' ||
-                  value === 'logistics'
-                ) {
-                  setTransportKind(value);
-                }
-              }}
-              placeholder={copy.ride}
-            />
-            <Text style={styles.label}>{copy.pickup}</Text>
-            <TextInput
-              style={styles.input}
-              value={pickup}
-              onChangeText={(value) => {
-                setPickup(value);
-                setPickupPoint(null);
-              }}
-              placeholder={copy.pickup}
-              maxLength={1000}
-              autoCapitalize="sentences"
-            />
-            <Pressable
-              style={styles.mapButton}
-              onPress={() => setMapTarget(mapTarget === 'pickup' ? null : 'pickup')}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: mapTarget === 'pickup' }}
-            >
-              <Text style={styles.mapButtonText}>
-                {mapTarget === 'pickup' ? copy.hideMap : copy.setPickupCoordinates}
-              </Text>
-            </Pressable>
-            {mapTarget === 'pickup' ? (
-              <LocationMapPicker language={language} onLocationConfirmed={applyPoint} />
-            ) : null}
-            {pickupPoint ? (
-              <Text style={styles.coordinateText}>
-                {copy.coordinatesSaved}: {pickupPoint.latitude.toFixed(6)},{' '}
-                {pickupPoint.longitude.toFixed(6)}
-              </Text>
-            ) : null}
-            <Text style={styles.label}>{copy.destination}</Text>
-            <TextInput
-              style={styles.input}
-              value={destination}
-              onChangeText={(value) => {
-                setDestination(value);
-                setDestinationPoint(null);
-              }}
-              placeholder={copy.destination}
-              maxLength={1000}
-              autoCapitalize="sentences"
-            />
-            <Pressable
-              style={styles.mapButton}
-              onPress={() =>
-                setMapTarget(mapTarget === 'destination' ? null : 'destination')
-              }
-              accessibilityRole="button"
-              accessibilityState={{ expanded: mapTarget === 'destination' }}
-            >
-              <Text style={styles.mapButtonText}>
-                {mapTarget === 'destination' ? copy.hideMap : copy.setDestinationCoordinates}
-              </Text>
-            </Pressable>
-            {mapTarget === 'destination' ? (
-              <LocationMapPicker language={language} onLocationConfirmed={applyPoint} />
-            ) : null}
-            {destinationPoint ? (
-              <Text style={styles.coordinateText}>
-                {copy.coordinatesSaved}: {destinationPoint.latitude.toFixed(6)},{' '}
-                {destinationPoint.longitude.toFixed(6)}
-              </Text>
-            ) : null}
-            {transportKind === 'ride' ? (
-              <>
-                <Text style={styles.label}>{copy.passengerCount}</Text>
-                <TextInput
-                  style={styles.input}
-                  value={passengerCount}
-                  onChangeText={setPassengerCount}
-                  placeholder={copy.passengerCount}
-                  keyboardType="number-pad"
-                  maxLength={3}
-                />
-              </>
-            ) : (
-              <>
-                <Text style={styles.label}>{copy.cargoDescription}</Text>
-                <TextInput
-                  style={[styles.input, styles.multiline]}
-                  value={cargoDescription}
-                  onChangeText={setCargoDescription}
-                  placeholder={copy.cargoDescriptionHint}
-                  maxLength={2000}
-                  multiline
-                  textAlignVertical="top"
-                />
-              </>
-            )}
-            <Text style={styles.label}>{copy.contactPreference}</Text>
-            <View style={styles.contactOptions}>
-              {contactOptions.map((option) => (
-                <Pressable
-                  key={option.value}
-                  style={[
-                    styles.contactOption,
-                    contactPreference === option.value && styles.contactOptionSelected,
-                  ]}
-                  onPress={() => setContactPreference(option.value)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: contactPreference === option.value }}
-                >
-                  <Text
-                    style={[
-                      styles.contactOptionText,
-                      contactPreference === option.value && styles.contactOptionTextSelected,
-                    ]}
-                  >
-                    {option.label}
-                  </Text>
-                </Pressable>
-              ))}
+          <Text style={styles.brand}>NSOMEX CONNECT</Text>
+          <Text style={styles.title}>{copy.title}</Text>
+          <Text style={styles.subtitle}>{copy.subtitle}</Text>
+          {loading ? (
+            <View style={styles.center}>
+              <ActivityIndicator size="large" color="#119B89" />
             </View>
-            {contactPreference !== 'in_app' ? (
-              <>
-                <Text style={styles.label}>{copy.contactNumber}</Text>
-                <TextInput
-                  style={styles.input}
-                  value={contactPhone}
-                  onChangeText={setContactPhone}
-                  placeholder={copy.contactNumber}
-                  keyboardType="phone-pad"
-                  maxLength={40}
-                />
-              </>
-            ) : null}
-            <Text style={styles.label}>{copy.instructions}</Text>
-            <TextInput
-              style={[styles.input, styles.multiline]}
-              value={instructions}
-              onChangeText={setInstructions}
-              placeholder={copy.instructions}
-              maxLength={5000}
-              multiline
-              textAlignVertical="top"
-            />
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Pressable
-              style={[styles.submitButton, submitting && styles.disabled]}
-              onPress={() => void submitRequest()}
-              disabled={submitting}
-              accessibilityRole="button"
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <View style={styles.card}>
+              {providerName ? <Text style={styles.provider}>{providerName}</Text> : null}
+              {vehicleDescription ? <Text style={styles.vehicle}>{vehicleDescription}</Text> : null}
+              {providerAvailability ? (
+                <Text style={styles.availability}>
+                  {providerAvailability === 'available'
+                    ? getTranslations(language).providerDetail.available
+                    : providerAvailability === 'busy'
+                      ? getTranslations(language).providerDetail.busy
+                      : getTranslations(language).providerDetail.unavailable}
+                </Text>
+              ) : null}
+              <InlineSelect
+                label={copy.kind}
+                value={transportKind}
+                options={transportOptions}
+                onChange={(value) => {
+                  if (
+                    value === 'ride' ||
+                    value === 'delivery' ||
+                    value === 'cargo' ||
+                    value === 'logistics'
+                  ) {
+                    setTransportKind(value);
+                  }
+                }}
+                placeholder={copy.ride}
+              />
+              <Text style={styles.label}>{copy.pickup}</Text>
+              <TextInput
+                style={styles.input}
+                value={pickup}
+                onChangeText={(value) => {
+                  setPickup(value);
+                  setPickupPoint(null);
+                }}
+                placeholder={copy.pickup}
+                maxLength={1000}
+                autoCapitalize="sentences"
+              />
+              <Pressable
+                style={styles.mapButton}
+                onPress={() => setMapTarget(mapTarget === 'pickup' ? null : 'pickup')}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: mapTarget === 'pickup' }}
+              >
+                <Text style={styles.mapButtonText}>
+                  {mapTarget === 'pickup' ? copy.hideMap : copy.setPickupCoordinates}
+                </Text>
+              </Pressable>
+              {mapTarget === 'pickup' ? (
+                <LocationMapPicker language={language} onLocationConfirmed={applyPoint} />
+              ) : null}
+              {pickupPoint ? (
+                <Text style={styles.coordinateText}>
+                  {copy.coordinatesSaved}: {pickupPoint.latitude.toFixed(6)},{' '}
+                  {pickupPoint.longitude.toFixed(6)}
+                </Text>
+              ) : null}
+              <Text style={styles.label}>{copy.destination}</Text>
+              <TextInput
+                style={styles.input}
+                value={destination}
+                onChangeText={(value) => {
+                  setDestination(value);
+                  setDestinationPoint(null);
+                }}
+                placeholder={copy.destination}
+                maxLength={1000}
+                autoCapitalize="sentences"
+              />
+              <Pressable
+                style={styles.mapButton}
+                onPress={() => setMapTarget(mapTarget === 'destination' ? null : 'destination')}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: mapTarget === 'destination' }}
+              >
+                <Text style={styles.mapButtonText}>
+                  {mapTarget === 'destination' ? copy.hideMap : copy.setDestinationCoordinates}
+                </Text>
+              </Pressable>
+              {mapTarget === 'destination' ? (
+                <LocationMapPicker language={language} onLocationConfirmed={applyPoint} />
+              ) : null}
+              {destinationPoint ? (
+                <Text style={styles.coordinateText}>
+                  {copy.coordinatesSaved}: {destinationPoint.latitude.toFixed(6)},{' '}
+                  {destinationPoint.longitude.toFixed(6)}
+                </Text>
+              ) : null}
+              {transportKind === 'ride' ? (
+                <>
+                  <Text style={styles.label}>{copy.passengerCount}</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={passengerCount}
+                    onChangeText={setPassengerCount}
+                    placeholder={copy.passengerCount}
+                    keyboardType="number-pad"
+                    maxLength={3}
+                  />
+                </>
               ) : (
-                <Text style={styles.submitText}>{copy.submit}</Text>
+                <>
+                  <Text style={styles.label}>{copy.cargoDescription}</Text>
+                  <TextInput
+                    style={[styles.input, styles.multiline]}
+                    value={cargoDescription}
+                    onChangeText={setCargoDescription}
+                    placeholder={copy.cargoDescriptionHint}
+                    maxLength={2000}
+                    multiline
+                    textAlignVertical="top"
+                  />
+                </>
               )}
-            </Pressable>
-          </View>
-        )}
+              <Text style={styles.label}>{copy.contactPreference}</Text>
+              <View style={styles.contactOptions}>
+                {contactOptions.map((option) => (
+                  <Pressable
+                    key={option.value}
+                    style={[
+                      styles.contactOption,
+                      contactPreference === option.value && styles.contactOptionSelected,
+                    ]}
+                    onPress={() => setContactPreference(option.value)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: contactPreference === option.value }}
+                  >
+                    <Text
+                      style={[
+                        styles.contactOptionText,
+                        contactPreference === option.value && styles.contactOptionTextSelected,
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {contactPreference !== 'in_app' ? (
+                <>
+                  <Text style={styles.label}>{copy.contactNumber}</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={contactPhone}
+                    onChangeText={setContactPhone}
+                    placeholder={copy.contactNumber}
+                    keyboardType="phone-pad"
+                    maxLength={40}
+                  />
+                </>
+              ) : null}
+              <Text style={styles.label}>{copy.instructions}</Text>
+              <TextInput
+                style={[styles.input, styles.multiline]}
+                value={instructions}
+                onChangeText={setInstructions}
+                placeholder={copy.instructions}
+                maxLength={5000}
+                multiline
+                textAlignVertical="top"
+              />
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+              <Pressable
+                style={[styles.submitButton, submitting && styles.disabled]}
+                onPress={() => void submitRequest()}
+                disabled={submitting}
+                accessibilityRole="button"
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitText}>{copy.submit}</Text>
+                )}
+              </Pressable>
+            </View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

@@ -94,7 +94,6 @@ export default function ProductDiscoveryScreen() {
 
   const loadProducts = useCallback(
     async (filters: Filters, append = false) => {
-      const requestId = ++requestIdRef.current;
       if (!append) {
         loadingMoreRef.current = false;
         filtersRef.current = filters;
@@ -107,6 +106,7 @@ export default function ProductDiscoveryScreen() {
         loadingMoreRef.current = true;
         setLoadingMore(true);
       }
+      const requestId = ++requestIdRef.current;
       setError('');
       try {
         const minimumValue = filters.minimum.trim() ? Number(filters.minimum) : null;
@@ -145,13 +145,6 @@ export default function ProductDiscoveryScreen() {
         if (!append) setCategories((categoryResult.data ?? []) as Category[]);
 
         const page = (productResult.data ?? []) as ProductSearchRow[];
-        const lastProduct = page.at(-1);
-        cursorRef.current =
-          lastProduct && page.length === PAGE_SIZE
-            ? { createdAt: lastProduct.created_at, id: lastProduct.id }
-            : null;
-        setHasMore(cursorRef.current !== null);
-
         const productsWithImages = await Promise.all(
           page.map(async (row): Promise<ProductRow> => {
             const imageUrl = row.image_path
@@ -167,6 +160,12 @@ export default function ProductDiscoveryScreen() {
           }),
         );
         if (requestId !== requestIdRef.current) return;
+        const lastProduct = page.at(-1);
+        cursorRef.current =
+          lastProduct && page.length === PAGE_SIZE
+            ? { createdAt: lastProduct.created_at, id: lastProduct.id }
+            : null;
+        setHasMore(cursorRef.current !== null);
         setProducts((current) => {
           const byId = new Map(current.map((product) => [product.id, product]));
           for (const product of productsWithImages) byId.set(product.id, product);

@@ -333,7 +333,7 @@ export default function ProviderSetupScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <Stack.Screen options={{ title: copy.title }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

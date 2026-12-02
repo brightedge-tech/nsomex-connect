@@ -488,7 +488,8 @@ const translations = {
       loadError: 'Launch settings could not be loaded.',
       saveError: 'Launch settings could not be saved.',
       saved: 'Launch settings saved.',
-      invalidSettings: 'Enter valid dates, whole-number fees and a grace period from 0 to 365 days.',
+      invalidSettings:
+        'Enter valid dates, whole-number fees and a grace period from 0 to 365 days.',
       subscriptionTitle: 'Provider subscription status',
       provider: 'Provider',
       type: 'Category',
@@ -501,11 +502,18 @@ const translations = {
       loading: 'Loading subscription status…',
       statuses: {
         free_launch: 'Free launch access',
+        payment_not_required: 'Payment not required',
         not_subscribed: 'Not subscribed',
         active: 'Active',
         grace_period: 'Grace period',
         expired: 'Expired',
         cancelled: 'Cancelled',
+      },
+      publicationStatuses: {
+        draft: 'Draft',
+        published: 'Published',
+        suspended: 'Suspended',
+        removed: 'Removed',
       },
     },
     providerDiscovery: {
@@ -731,6 +739,7 @@ const translations = {
       missingFields: 'Enter both a pickup location and destination.',
       missingTransportDetails: 'Enter a valid passenger count or cargo description.',
       invalidContactPhone: 'Enter a valid Cameroon or international phone number.',
+      messageTooLong: 'Shorten the instructions so the request can be sent.',
       error: 'Your transport request could not be sent. Please try again.',
       passengerSummary: 'Passengers: {count}',
       cargoSummary: 'Cargo: {description}',
@@ -1767,11 +1776,18 @@ const translations = {
       loading: 'Chargement des statuts d’abonnement…',
       statuses: {
         free_launch: 'Accès de lancement gratuit',
+        payment_not_required: 'Paiement non requis',
         not_subscribed: 'Non abonné',
         active: 'Actif',
         grace_period: 'Délai de grâce',
         expired: 'Expiré',
         cancelled: 'Annulé',
+      },
+      publicationStatuses: {
+        draft: 'Brouillon',
+        published: 'Publié',
+        suspended: 'Suspendu',
+        removed: 'Retiré',
       },
     },
     providerVerification: {
@@ -1787,8 +1803,7 @@ const translations = {
       loading: 'Chargement de votre demande…',
       linkMissing: 'Ce lien de vérification ne contient pas l’identifiant de la demande.',
       signInRequired: 'Connectez-vous au compte utilisé pour démarrer cette demande.',
-      noPermission:
-        'Cette demande n’existe pas ou vous n’êtes pas autorisé à la consulter.',
+      noPermission: 'Cette demande n’existe pas ou vous n’êtes pas autorisé à la consulter.',
       unsupportedProvider: 'Le type de prestataire de cette demande n’est pas pris en charge.',
       loadError: 'Impossible de charger la demande. Veuillez réessayer.',
       retry: 'Veuillez réessayer.',
@@ -2067,8 +2082,10 @@ const translations = {
       success: 'Votre demande de transport a été envoyée.',
       signIn: 'Connectez-vous pour demander un transport.',
       missingFields: 'Indiquez le lieu de départ et la destination.',
-      missingTransportDetails: 'Indiquez un nombre de passagers ou une description du chargement valide.',
+      missingTransportDetails:
+        'Indiquez un nombre de passagers ou une description du chargement valide.',
       invalidContactPhone: 'Saisissez un numéro de téléphone camerounais ou international valide.',
+      messageTooLong: 'Raccourcissez les instructions pour pouvoir envoyer la demande.',
       error: 'Impossible d’envoyer votre demande de transport. Réessayez.',
       passengerSummary: 'Passagers : {count}',
       cargoSummary: 'Chargement : {description}',
@@ -2450,8 +2467,7 @@ const translations = {
       signInRequired: 'Connectez-vous avec un compte prestataire.',
       welcome: 'Bienvenue, {name}',
       freeLaunchAccess: 'Accès de lancement gratuit',
-      noPaymentDuringLaunch:
-        'Créez et gérez vos annonces marketplace sans paiement.',
+      noPaymentDuringLaunch: 'Créez et gérez vos annonces marketplace sans paiement.',
       accessUnavailable: 'Les paramètres d’accès au marketplace sont indisponibles.',
       verificationStatus: 'Vérification professionnelle',
       publicationStatus: 'Publication',
