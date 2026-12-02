@@ -52,6 +52,13 @@ type SectionKey = 'services' | 'businesses' | 'restaurants' | 'transport';
 
 const SECTION_ORDER: SectionKey[] = ['services', 'businesses', 'restaurants', 'transport'];
 
+const SECTION_PATHS: Record<SectionKey, string> = {
+  services: '/services',
+  businesses: '/businesses',
+  restaurants: '/restaurants',
+  transport: '/transport',
+};
+
 const SECTION_IMAGES: Record<SectionKey, number> = {
   services: require('../assets/images/welcome-services.png'),
   businesses: require('../assets/images/welcome-businesses.png'),
@@ -523,13 +530,7 @@ export default function MarketplaceDashboardScreen() {
   }
 
   function openSection(section: SectionKey) {
-    const providerTypeBySection: Record<SectionKey, string> = {
-      services: 'service_provider',
-      businesses: 'business',
-      restaurants: 'restaurant',
-      transport: 'transportation',
-    };
-    openProviders(undefined, undefined, providerTypeBySection[section]);
+    openRoute(SECTION_PATHS[section]);
   }
 
   const searchActive = searchQuery.trim().length >= 2;
@@ -688,7 +689,7 @@ export default function MarketplaceDashboardScreen() {
             <SectionHeader
               title={copy.popularServices}
               actionLabel={copy.viewAll}
-              onAction={() => openProviders()}
+              onAction={() => openRoute('/services')}
             />
             {popularProfessions.length ? (
               <ScrollView
@@ -718,7 +719,7 @@ export default function MarketplaceDashboardScreen() {
             <SectionHeader
               title={copy.nearbyProfessionals}
               actionLabel={copy.viewAll}
-              onAction={() => openProviders()}
+              onAction={() => openRoute('/services')}
             />
             <HorizontalProviders
               providers={availableProviders.slice(0, 10)}
@@ -730,7 +731,7 @@ export default function MarketplaceDashboardScreen() {
             <SectionHeader
               title={copy.featuredBusinesses}
               actionLabel={copy.viewAll}
-              onAction={() => openProviders()}
+              onAction={() => openRoute('/businesses')}
             />
             <HorizontalProviders
               providers={providers.slice(0, 10)}
@@ -812,7 +813,7 @@ export default function MarketplaceDashboardScreen() {
             <SectionHeader
               title={copy.restaurantsSection}
               actionLabel={copy.viewProviders}
-              onAction={() => openProviders()}
+              onAction={() => openRoute('/restaurants')}
             />
             <HorizontalProviders
               providers={restaurantProviders}
@@ -824,7 +825,7 @@ export default function MarketplaceDashboardScreen() {
             <SectionHeader
               title={copy.transportProviders}
               actionLabel={copy.viewProviders}
-              onAction={() => openProviders()}
+              onAction={() => openRoute('/transport')}
             />
             <HorizontalProviders
               providers={transportProviders}

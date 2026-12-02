@@ -25,6 +25,19 @@ type ProviderOffer = {
   title: string;
   image_path: string | null;
 };
+type ProviderType = 'business' | 'restaurant' | 'service_provider' | 'transportation';
+
+const providerTypes: readonly ProviderType[] = [
+  'business',
+  'restaurant',
+  'service_provider',
+  'transportation',
+];
+
+function isProviderType(value: string | undefined): value is ProviderType {
+  return providerTypes.some((providerType) => providerType === value);
+}
+
 type Provider = {
   provider_id: string;
   professional_name: string;
@@ -36,7 +49,7 @@ type Provider = {
   service_area_labels: string[];
   created_at: string;
   verification_status: string;
-  provider_type: 'business' | 'restaurant' | 'service_provider' | 'transportation';
+  provider_type: ProviderType;
   category_name: string | null;
 };
 type ProviderListingRow = {
@@ -101,7 +114,11 @@ function ChoiceField({
   );
 }
 
-export default function ProviderDiscoveryScreen() {
+export default function ProviderDiscoveryScreen({
+  fixedProviderType,
+}: {
+  fixedProviderType?: ProviderType;
+} = {}) {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     language?: string | string[];
@@ -122,14 +139,34 @@ export default function ProviderDiscoveryScreen() {
   const providerTypeParam = Array.isArray(params.providerType)
     ? params.providerType[0]
     : params.providerType;
-  const providerType = ['business', 'restaurant', 'service_provider', 'transportation'].includes(
-    providerTypeParam ?? '',
-  )
-    ? providerTypeParam
-    : null;
+  const providerType =
+    fixedProviderType ?? (isProviderType(providerTypeParam) ? providerTypeParam : null);
   const languageParam = Array.isArray(params.language) ? params.language[0] : params.language;
   const [language, setLanguage] = useState<Language>(resolveLanguage(languageParam));
   const copy = getTranslations(language).providerDiscovery;
+  const dashboardCopy = getTranslations(language).dashboard;
+  const titleByType: Record<ProviderType, string> = {
+    business: dashboardCopy.businesses,
+    restaurant: dashboardCopy.restaurants,
+    service_provider: dashboardCopy.services,
+    transportation: dashboardCopy.transport,
+  };
+  const subtitleByType: Record<ProviderType, string> = {
+    business: dashboardCopy.businessesSubtitle,
+    restaurant: dashboardCopy.restaurantsSubtitle,
+    service_provider: dashboardCopy.servicesSubtitle,
+    transportation: dashboardCopy.transportSubtitle,
+  };
+  const listingTitle = providerType ? titleByType[providerType] : copy.title;
+  const listingSubtitle = providerType ? subtitleByType[providerType] : copy.subtitle;
+  const resultLabel =
+    providerType === 'service_provider' ? dashboardCopy.nearbyProfessionals : listingTitle;
+  const categoryLabel =
+    providerType === 'restaurant'
+      ? copy.cuisineCategory
+      : providerType === 'transportation'
+        ? copy.transportCategory
+        : copy.category;
   const [categories, setCategories] = useState<Option[]>([]);
   const [professions, setProfessions] = useState<Profession[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -323,7 +360,12 @@ export default function ProviderDiscoveryScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!filtersReady) return;
-      if (categoryId && !professionId && !serviceId) {
+      if (
+        (!providerType || providerType === 'service_provider') &&
+        categoryId &&
+        !professionId &&
+        !serviceId
+      ) {
         setProviders([]);
         setProviderOffers({});
         setHasMore(false);
@@ -331,7 +373,7 @@ export default function ProviderDiscoveryScreen() {
         return;
       }
       void fetchProviders(null, false);
-    }, [categoryId, fetchProviders, filtersReady, professionId, serviceId]),
+    }, [categoryId, fetchProviders, filtersReady, professionId, providerType, serviceId]),
   );
 
   async function selectCountry(option: Option | null) {
@@ -443,7 +485,14 @@ export default function ProviderDiscoveryScreen() {
   }
 
   function applyFilters() {
-    if (categoryId && !professionId && !serviceId) return;
+    if (
+      (!providerType || providerType === 'service_provider') &&
+      categoryId &&
+      !professionId &&
+      !serviceId
+    ) {
+      return;
+    }
     setProviders([]);
     setCursor(null);
     setHasMore(false);
@@ -493,8 +542,8 @@ export default function ProviderDiscoveryScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.title}>{copy.title}</Text>
-        <Text style={styles.subtitle}>{copy.subtitle}</Text>
+        <Text style={styles.title}>{listingTitle}</Text>
+        <Text style={styles.subtitle}>{listingSubtitle}</Text>
 
         {loadingOptions ? (
           <View style={styles.center}>
@@ -512,20 +561,18 @@ export default function ProviderDiscoveryScreen() {
               returnKeyType="search"
               maxLength={200}
             />
+            <ChoiceField
+              label={categoryLabel}
+              value={categories.find((item) => item.id === categoryId)?.name ?? ''}
+              placeholder={copy.anyCategory}
+              options={categories}
+              expanded={expandedPicker === 'category'}
+              allLabel={copy.anyCategory}
+              onToggle={() => setExpandedPicker(expandedPicker === 'category' ? null : 'category')}
+              onSelect={chooseCategory}
+            />
             {!providerType || providerType === 'service_provider' ? (
               <>
-                <ChoiceField
-                  label={copy.category}
-                  value={categories.find((item) => item.id === categoryId)?.name ?? ''}
-                  placeholder={copy.anyCategory}
-                  options={categories}
-                  expanded={expandedPicker === 'category'}
-                  allLabel={copy.anyCategory}
-                  onToggle={() =>
-                    setExpandedPicker(expandedPicker === 'category' ? null : 'category')
-                  }
-                  onSelect={chooseCategory}
-                />
                 {categoryId && !professionId && !serviceId ? (
                   <Text style={styles.loadingHint}>{copy.categoryNeedsProfession}</Text>
                 ) : null}
@@ -611,10 +658,19 @@ export default function ProviderDiscoveryScreen() {
             <Pressable
               style={[
                 styles.applyButton,
-                categoryId && !professionId && !serviceId && styles.disabled,
+                (!providerType || providerType === 'service_provider') &&
+                  categoryId &&
+                  !professionId &&
+                  !serviceId &&
+                  styles.disabled,
               ]}
               onPress={applyFilters}
-              disabled={Boolean(categoryId && !professionId && !serviceId)}
+              disabled={Boolean(
+                (!providerType || providerType === 'service_provider') &&
+                categoryId &&
+                !professionId &&
+                !serviceId,
+              )}
             >
               <Text style={styles.applyButtonText}>{copy.applyFilters}</Text>
             </Pressable>
@@ -664,7 +720,7 @@ export default function ProviderDiscoveryScreen() {
           </View>
         ) : (
           <>
-            <Text style={styles.resultCount}>{copy.results}</Text>
+            <Text style={styles.resultCount}>{resultLabel}</Text>
             {providers.map((provider) => (
               <View key={provider.provider_id} style={styles.providerCard}>
                 <Pressable
