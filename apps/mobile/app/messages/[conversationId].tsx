@@ -19,6 +19,7 @@ import { supabase } from '../../lib/supabase';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
 import { createMarketplaceInquiryId } from '../../lib/marketplace';
 import { uploadImageWithProgress, type StorageImageAsset } from '../../lib/storageUpload';
+import ProfileAvatar from '../../components/ProfileAvatar';
 
 type Message = {
   id: string;
@@ -35,6 +36,10 @@ type ConversationRow = {
   booking_id: string | null;
   request_id: string | null;
 };
+type ConversationIdentity = {
+  other_party_name: string;
+  other_party_avatar_url: string | null;
+};
 type Cursor = { createdAt: string; id: string };
 const pageSize = 40;
 const messageColumns =
@@ -42,6 +47,12 @@ const messageColumns =
 
 function firstParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function displayOtherPartyName(name: string | undefined, language: Language) {
+  if (name === 'Customer') return getTranslations(language).account.customer;
+  if (name === 'Service provider') return getTranslations(language).account.provider;
+  return name ?? '';
 }
 
 function mergeMessages(current: Message[], additions: Message[]) {
@@ -64,6 +75,7 @@ export default function ConversationScreen() {
   const copy = getTranslations(language).messaging;
   const [userId, setUserId] = useState('');
   const [conversation, setConversation] = useState<ConversationRow | null>(null);
+  const [identity, setIdentity] = useState<ConversationIdentity | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [cursor, setCursor] = useState<Cursor | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
@@ -132,19 +144,28 @@ export default function ConversationScreen() {
       if (conversationError) throw conversationError;
       if (!row) throw new Error(copy.unavailable);
 
-      const { data, error: messageError } = await supabase
-        .from('messages')
-        .select(messageColumns)
-        .eq('conversation_id', conversationId)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(pageSize + 1);
-      if (messageError) throw messageError;
+      const [messageResult, identityResult] = await Promise.all([
+        supabase
+          .from('messages')
+          .select(messageColumns)
+          .eq('conversation_id', conversationId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .limit(pageSize + 1),
+        supabase.rpc('get_my_conversation_identity', {
+          p_conversation_id: conversationId,
+        }),
+      ]);
+      if (messageResult.error) throw messageResult.error;
+      if (identityResult.error) throw identityResult.error;
+      const identityRows = (identityResult.data ?? []) as ConversationIdentity[];
+      if (!identityRows[0]) throw new Error(copy.unavailable);
 
-      const page = (data ?? []) as Message[];
+      const page = (messageResult.data ?? []) as Message[];
       const more = page.length > pageSize;
       const visible = await Promise.all(page.slice(0, pageSize).reverse().map(signMessage));
       setConversation(row as ConversationRow);
+      setIdentity(identityRows[0]);
       scrollToBottomRef.current = true;
       setMessages(visible);
       setHasOlder(more);
@@ -154,6 +175,7 @@ export default function ConversationScreen() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : copy.loadError);
       setConversation(null);
+      setIdentity(null);
       setMessages([]);
     } finally {
       setLoading(false);
@@ -430,7 +452,19 @@ export default function ConversationScreen() {
           </View>
         </View>
         <Text style={styles.brand}>NSOMEX CONNECT</Text>
-        <Text style={styles.headerTitle}>{conversationLabel}</Text>
+        <View style={styles.identityLine}>
+          <ProfileAvatar
+            uri={identity?.other_party_avatar_url}
+            name={displayOtherPartyName(identity?.other_party_name, language)}
+            size={42}
+          />
+          <View style={styles.identityCopy}>
+            <Text style={styles.headerTitle}>{conversationLabel}</Text>
+            <Text style={styles.headerSubtitle} numberOfLines={1}>
+              {displayOtherPartyName(identity?.other_party_name, language)}
+            </Text>
+          </View>
+        </View>
         <Pressable
           onPress={() => {
             if (!connected) setReconnectKey((current) => current + 1);
@@ -631,7 +665,10 @@ const styles = StyleSheet.create({
   languageActive: { backgroundColor: '#EAF6EE', borderColor: '#16804A' },
   languageText: { color: '#16804A', fontSize: 11, fontWeight: '800' },
   brand: { color: '#16804A', fontSize: 12, fontWeight: '800', letterSpacing: 1.4 },
-  headerTitle: { color: '#15251A', fontWeight: '900', fontSize: 19, marginTop: 8 },
+  identityLine: { flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 10 },
+  identityCopy: { flex: 1 },
+  headerTitle: { color: '#15251A', fontWeight: '900', fontSize: 16 },
+  headerSubtitle: { color: '#66736A', fontSize: 12, marginTop: 2 },
   connection: { fontSize: 11, marginTop: 4 },
   connected: { color: '#16804A' },
   disconnected: { color: '#89958B' },

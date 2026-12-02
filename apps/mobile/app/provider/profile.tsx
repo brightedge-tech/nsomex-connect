@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,13 +8,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as DocumentPicker from 'expo-document-picker';
-import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { resolveActiveProviderProfileId } from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
 import { getLocalDateString } from '../../lib/dateTime';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
+import ProfileAvatar from '../../components/ProfileAvatar';
 
 type ProviderProfile = {
   id: string;
@@ -40,10 +39,6 @@ type AvailabilityException = {
   end_time: string | null;
   reason: string | null;
 };
-type PickedPhoto = DocumentPicker.DocumentPickerAsset;
-const allowedImages = ['image/jpeg', 'image/png', 'image/webp'] as const;
-const maxImageSize = 10 * 1024 * 1024;
-
 export default function ProviderProfileScreen() {
   const params = useLocalSearchParams<{
     language?: string | string[];
@@ -56,7 +51,6 @@ export default function ProviderProfileScreen() {
   const copy = getTranslations(language).providerProfile;
   const [provider, setProvider] = useState<ProviderProfile | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [experience, setExperience] = useState('0');
@@ -144,30 +138,6 @@ export default function ProviderProfileScreen() {
     }, [loadProfile]),
   );
 
-  async function choosePhoto() {
-    setError('');
-    setNotice('');
-    try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: [...allowedImages],
-        multiple: false,
-        copyToCacheDirectory: true,
-      });
-      if (result.canceled) return;
-      const asset = result.assets[0];
-      if (
-        !asset ||
-        !allowedImages.includes(asset.mimeType as (typeof allowedImages)[number]) ||
-        (asset.size !== undefined && asset.size > maxImageSize)
-      ) {
-        throw new Error(copy.photoError);
-      }
-      setPhoto(asset);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : copy.photoError);
-    }
-  }
-
   async function saveProfile() {
     setError('');
     setNotice('');
@@ -186,33 +156,10 @@ export default function ProviderProfileScreen() {
     }
 
     setSaving(true);
-    let uploadedPath: string | null = null;
     try {
       const { data: userResult, error: userError } = await supabase.auth.getUser();
       if (userError) throw userError;
       if (!userResult.user) throw new Error(copy.signInRequired);
-
-      let nextAvatarUrl = avatarUrl;
-      if (photo) {
-        const response = await fetch(photo.uri);
-        if (!response.ok) throw new Error(copy.photoError);
-        const fileData = await response.arrayBuffer();
-        if (fileData.byteLength > maxImageSize) throw new Error(copy.photoError);
-        const extension =
-          photo.mimeType === 'image/png' ? 'png' : photo.mimeType === 'image/webp' ? 'webp' : 'jpg';
-        uploadedPath = `${userResult.user.id}/${Date.now().toString(36)}-${Math.random()
-          .toString(36)
-          .slice(2)}.${extension}`;
-        const { error: uploadError } = await supabase.storage
-          .from('provider-avatars')
-          .upload(uploadedPath, fileData, {
-            contentType: photo.mimeType ?? undefined,
-            upsert: false,
-          });
-        if (uploadError) throw uploadError;
-        nextAvatarUrl = supabase.storage.from('provider-avatars').getPublicUrl(uploadedPath)
-          .data.publicUrl;
-      }
 
       const { error: updateProviderError } = await supabase
         .from('provider_profiles')
@@ -225,30 +172,8 @@ export default function ProviderProfileScreen() {
         .eq('id', provider.id);
       if (updateProviderError) throw updateProviderError;
 
-      if (photo) {
-        const { error: updatePhotoError } = await supabase
-          .from('profiles')
-          .update({ avatar_url: nextAvatarUrl })
-          .eq('id', provider.profile_id);
-        if (updatePhotoError) throw updatePhotoError;
-      }
-
-      setAvatarUrl(nextAvatarUrl);
-      setPhoto(null);
       setNotice(copy.success);
     } catch (reason) {
-      if (uploadedPath) {
-        const { error: cleanupError } = await supabase.storage
-          .from('provider-avatars')
-          .remove([uploadedPath]);
-        if (cleanupError) {
-          setError(
-            `${reason instanceof Error ? reason.message : copy.error} ${cleanupError.message}`,
-          );
-          setSaving(false);
-          return;
-        }
-      }
       setError(reason instanceof Error ? reason.message : copy.error);
     } finally {
       setSaving(false);
@@ -436,19 +361,16 @@ export default function ProviderProfileScreen() {
             <View style={styles.card}>
               <Text style={styles.label}>{copy.photo}</Text>
               <View style={styles.photoRow}>
-                {photo ? (
-                  <Text style={styles.photoName}>{photo.name}</Text>
-                ) : avatarUrl ? (
-                  <Image source={{ uri: avatarUrl }} style={styles.avatar} />
-                ) : (
-                  <View style={styles.avatarFallback}>
-                    <Text style={styles.avatarInitial}>
-                      {name.slice(0, 1).toUpperCase() || 'N'}
-                    </Text>
-                  </View>
-                )}
-                <Pressable style={styles.secondaryButton} onPress={() => void choosePhoto()}>
-                  <Text style={styles.secondaryButtonText}>{copy.choosePhoto}</Text>
+                <ProfileAvatar uri={avatarUrl} name={name} size={62} />
+                <Pressable
+                  style={styles.secondaryButton}
+                  onPress={() =>
+                    router.push({ pathname: '/profile', params: { language } } as Href)
+                  }
+                >
+                  <Text style={styles.secondaryButtonText}>
+                    {getTranslations(language).profile.viewProfile}
+                  </Text>
                 </Pressable>
               </View>
 

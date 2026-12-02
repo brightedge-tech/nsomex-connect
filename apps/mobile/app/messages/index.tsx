@@ -4,6 +4,7 @@ import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
+import ProfileAvatar from '../../components/ProfileAvatar';
 
 type Conversation = {
   conversation_id: string;
@@ -12,6 +13,7 @@ type Conversation = {
   provider_id: string | null;
   updated_at: string;
   other_party_name: string;
+  other_party_avatar_url: string | null;
   service_name: string | null;
   latest_message_id: string | null;
   latest_message_text: string | null;
@@ -21,6 +23,12 @@ type Conversation = {
 };
 type Cursor = { updatedAt: string; id: string };
 const pageSize = 25;
+
+function displayOtherPartyName(name: string, language: Language) {
+  if (name === 'Customer') return getTranslations(language).account.customer;
+  if (name === 'Service provider') return getTranslations(language).account.provider;
+  return name;
+}
 
 export default function MessageInboxScreen() {
   const insets = useSafeAreaInsets();
@@ -165,43 +173,53 @@ export default function MessageInboxScreen() {
           </View>
         ) : (
           <>
-            {conversations.map((conversation) => (
-              <Pressable
-                key={conversation.conversation_id}
-                style={styles.card}
-                onPress={() => openConversation(conversation.conversation_id)}
-                accessibilityRole="button"
-              >
-                <View style={styles.cardTop}>
-                  <Text style={styles.name} numberOfLines={1}>
-                    {conversation.other_party_name}
-                  </Text>
-                  {conversation.unread_count > 0 ? (
-                    <View style={styles.unreadBadge}>
-                      <Text style={styles.unreadText}>{conversation.unread_count}</Text>
+            {conversations.map((conversation) => {
+              const otherPartyName = displayOtherPartyName(conversation.other_party_name, language);
+              return (
+                <Pressable
+                  key={conversation.conversation_id}
+                  style={styles.card}
+                  onPress={() => openConversation(conversation.conversation_id)}
+                  accessibilityRole="button"
+                >
+                  <View style={styles.cardTop}>
+                    <View style={styles.identity}>
+                      <ProfileAvatar
+                        uri={conversation.other_party_avatar_url}
+                        name={otherPartyName}
+                        size={42}
+                      />
+                      <Text style={styles.name} numberOfLines={1}>
+                        {otherPartyName}
+                      </Text>
                     </View>
-                  ) : null}
-                </View>
-                <Text style={styles.service} numberOfLines={1}>
-                  {conversation.service_name || copy.conversation}
-                  {' · '}
-                  {conversation.booking_id
-                    ? copy.booking
-                    : conversation.request_id
-                      ? copy.serviceRequest
-                      : copy.marketplaceInquiry}
-                </Text>
-                <Text style={styles.preview} numberOfLines={2}>
-                  {conversation.latest_message_text || copy.noMessages}
-                </Text>
-                <Text style={styles.date}>
-                  {formatDate(conversation.latest_message_created_at ?? conversation.updated_at)}
-                  {conversation.unread_count > 0
-                    ? ` · ${conversation.unread_count} ${copy.unread}`
-                    : ''}
-                </Text>
-              </Pressable>
-            ))}
+                    {conversation.unread_count > 0 ? (
+                      <View style={styles.unreadBadge}>
+                        <Text style={styles.unreadText}>{conversation.unread_count}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.service} numberOfLines={1}>
+                    {conversation.service_name || copy.conversation}
+                    {' · '}
+                    {conversation.booking_id
+                      ? copy.booking
+                      : conversation.request_id
+                        ? copy.serviceRequest
+                        : copy.marketplaceInquiry}
+                  </Text>
+                  <Text style={styles.preview} numberOfLines={2}>
+                    {conversation.latest_message_text || copy.noMessages}
+                  </Text>
+                  <Text style={styles.date}>
+                    {formatDate(conversation.latest_message_created_at ?? conversation.updated_at)}
+                    {conversation.unread_count > 0
+                      ? ` · ${conversation.unread_count} ${copy.unread}`
+                      : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
             {hasMore ? (
               <Pressable
                 style={[styles.moreButton, loadingMore && styles.disabled]}
@@ -263,6 +281,7 @@ const styles = StyleSheet.create({
     marginBottom: 11,
   },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   name: { color: '#15251A', fontWeight: '900', fontSize: 17, flex: 1 },
   unreadBadge: {
     minWidth: 25,

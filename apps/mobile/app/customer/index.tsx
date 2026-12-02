@@ -301,6 +301,11 @@ export default function CustomerDashboardScreen() {
                     {[firstName, lastName].filter(Boolean).join(' ')}
                   </Text>
                   <Text style={styles.accountValue}>{phone}</Text>
+                  <Pressable style={styles.secondaryButton} onPress={() => open('/profile')}>
+                    <Text style={styles.secondaryText}>
+                      {getTranslations(language).profile.viewProfile}
+                    </Text>
+                  </Pressable>
                   <Pressable
                     style={styles.secondaryButton}
                     onPress={() => {

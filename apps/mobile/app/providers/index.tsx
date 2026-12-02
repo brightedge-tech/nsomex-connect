@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
 import { InlineOptionList } from '../../components/InlineSelect';
+import ProfileAvatar from '../../components/ProfileAvatar';
 
 type Option = { id: string; name: string };
 type Profession = Option & { category_id: string };
@@ -671,15 +672,11 @@ export default function ProviderDiscoveryScreen() {
                   onPress={() => openProvider(provider)}
                   accessibilityRole="button"
                 >
-                  {provider.avatar_url ? (
-                    <Image source={{ uri: provider.avatar_url }} style={styles.avatar} />
-                  ) : (
-                    <View style={styles.avatarFallback}>
-                      <Text style={styles.avatarInitial}>
-                        {provider.professional_name.slice(0, 1).toUpperCase()}
-                      </Text>
-                    </View>
-                  )}
+                  <ProfileAvatar
+                    uri={provider.avatar_url}
+                    name={provider.professional_name}
+                    size={56}
+                  />
                   <View style={styles.providerInfo}>
                     <View style={styles.nameRow}>
                       <Text style={styles.providerName}>{provider.professional_name}</Text>

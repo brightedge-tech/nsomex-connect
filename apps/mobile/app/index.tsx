@@ -13,6 +13,7 @@ import {
 import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
+import ProfileAvatar from '../components/ProfileAvatar';
 import { getTranslations, type Language } from '../lib/translations';
 import { usePersistentLanguage } from '../lib/usePersistentLanguage';
 
@@ -130,15 +131,7 @@ function ProviderCard({
       accessibilityLabel={provider.professional_name}
     >
       <View style={styles.providerHeader}>
-        {provider.avatar_url ? (
-          <Image source={{ uri: provider.avatar_url }} style={styles.avatar} />
-        ) : (
-          <View style={styles.avatarFallback}>
-            <Text style={styles.avatarInitial}>
-              {(provider.professional_name.trim()[0] ?? 'N').toUpperCase()}
-            </Text>
-          </View>
-        )}
+        <ProfileAvatar uri={provider.avatar_url} name={provider.professional_name} size={60} />
         <View style={styles.providerInfo}>
           <Text style={styles.providerName} numberOfLines={1}>
             {provider.professional_name}
@@ -244,6 +237,7 @@ export default function MarketplaceDashboardScreen() {
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).dashboard;
   const [welcomeName, setWelcomeName] = useState<string | null>(null);
+  const [welcomeAvatarUrl, setWelcomeAvatarUrl] = useState<string | null>(null);
   const [professions, setProfessions] = useState<Profession[]>([]);
   const [popularProfessions, setPopularProfessions] = useState<Profession[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -271,7 +265,7 @@ export default function MarketplaceDashboardScreen() {
           userId
             ? supabase
                 .from('profiles')
-                .select('display_name, first_name')
+                .select('display_name, first_name, avatar_url')
                 .eq('user_id', userId)
                 .maybeSingle()
             : Promise.resolve({ data: null, error: null }),
@@ -308,6 +302,7 @@ export default function MarketplaceDashboardScreen() {
       const profile = profileResult.data as {
         display_name?: string | null;
         first_name?: string | null;
+        avatar_url?: string | null;
       } | null;
       setWelcomeName(
         firstName(profile?.display_name) ??
@@ -315,6 +310,7 @@ export default function MarketplaceDashboardScreen() {
           firstName(userResult.user?.user_metadata?.first_name) ??
           firstName(userResult.user?.user_metadata?.full_name),
       );
+      setWelcomeAvatarUrl(profile?.avatar_url ?? null);
       const categoryIds = new Set(
         ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
       );
@@ -564,7 +560,7 @@ export default function MarketplaceDashboardScreen() {
             accessibilityRole="button"
             accessibilityLabel={copy.profile}
           >
-            <Text style={styles.profileInitial}>{(welcomeName?.[0] ?? 'N').toUpperCase()}</Text>
+            <ProfileAvatar uri={welcomeAvatarUrl} name={welcomeName} size={38} />
           </Pressable>
         </View>
       </View>

@@ -12,6 +12,7 @@ import { Stack, router, useFocusEffect, useLocalSearchParams, type Href } from '
 import { supabase } from '../../lib/supabase';
 import { startConversationAndNavigate } from '../../lib/messaging';
 import { getTranslations, resolveLanguage, type Language } from '../../lib/translations';
+import ProfileAvatar from '../../components/ProfileAvatar';
 
 type RequestStatus =
   | 'pending'
@@ -61,7 +62,12 @@ type Booking = {
   agreed_price: number;
   currency_id: string;
 };
-type ProviderName = { provider_id: string; professional_name: string; display_name: string | null };
+type ProviderName = {
+  provider_id: string;
+  professional_name: string;
+  display_name: string | null;
+  avatar_url: string | null;
+};
 type CustomerNotification = { id: string; title: string; message: string; created_at: string };
 
 const pageSize = 20;
@@ -96,6 +102,7 @@ export default function MyRequestsScreen() {
   const [bookingsByRequest, setBookingsByRequest] = useState<Record<string, Booking>>({});
   const [reviewedBookings, setReviewedBookings] = useState<Record<string, boolean>>({});
   const [providerNames, setProviderNames] = useState<Record<string, string>>({});
+  const [providerAvatars, setProviderAvatars] = useState<Record<string, string | null>>({});
   const [currencyCodes, setCurrencyCodes] = useState<Record<string, string>>({});
   const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
   const [cursor, setCursor] = useState<RequestCursor | null>(null);
@@ -221,7 +228,7 @@ export default function MyRequestsScreen() {
           providerIds.length
             ? supabase
                 .from('provider_directory')
-                .select('provider_id, professional_name, display_name')
+                .select('provider_id, professional_name, display_name, avatar_url')
                 .in('provider_id', providerIds)
             : Promise.resolve({ data: [], error: null }),
           currencyIds.length
@@ -263,6 +270,12 @@ export default function MyRequestsScreen() {
             provider.professional_name || provider.display_name || copy.provider,
           ]),
         );
+        const providerAvatarMap = Object.fromEntries(
+          ((providerResult.data ?? []) as ProviderName[]).map((provider) => [
+            provider.provider_id,
+            provider.avatar_url,
+          ]),
+        );
         const currencyMap = Object.fromEntries(
           (currencyResult.data ?? []).map((currency) => [currency.id, currency.code]),
         );
@@ -276,6 +289,9 @@ export default function MyRequestsScreen() {
         setBookingsByRequest((current) => (append ? { ...current, ...bookingMap } : bookingMap));
         setReviewedBookings((current) => (append ? { ...current, ...reviewedMap } : reviewedMap));
         setProviderNames((current) => (append ? { ...current, ...providerMap } : providerMap));
+        setProviderAvatars((current) =>
+          append ? { ...current, ...providerAvatarMap } : providerAvatarMap,
+        );
         setCurrencyCodes((current) => (append ? { ...current, ...currencyMap } : currencyMap));
         setNotifications((notificationData ?? []) as CustomerNotification[]);
         setHasMore(moreAvailable);
@@ -600,10 +616,17 @@ export default function MyRequestsScreen() {
                                     ? copy.responseDeclined
                                     : copy.responseWithdrawn}
                               </Text>
-                              <Text style={styles.detail}>
-                                {copy.provider}:{' '}
-                                {providerNames[response.provider_id] ?? copy.provider}
-                              </Text>
+                              <View style={styles.providerIdentity}>
+                                <ProfileAvatar
+                                  uri={providerAvatars[response.provider_id]}
+                                  name={providerNames[response.provider_id] ?? copy.provider}
+                                  size={38}
+                                />
+                                <Text style={styles.detail}>
+                                  {copy.provider}:{' '}
+                                  {providerNames[response.provider_id] ?? copy.provider}
+                                </Text>
+                              </View>
                               {response.response_message ? (
                                 <Text style={styles.responseMessage}>
                                   {copy.providerMessage}: {response.response_message}
@@ -834,6 +857,7 @@ const styles = StyleSheet.create({
     marginTop: 9,
   },
   responseTitle: { color: '#15251A', fontSize: 13, fontWeight: '800' },
+  providerIdentity: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   responseMessage: { color: '#536358', fontSize: 13, lineHeight: 19, marginTop: 8 },
   notificationCard: {
     backgroundColor: '#FFFFFF',

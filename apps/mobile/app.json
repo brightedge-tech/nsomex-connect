@@ -45,6 +45,14 @@
           "color": "#16804A",
           "defaultChannel": "default"
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow NSOMEX Connect to access your photos for your profile picture.",
+          "cameraPermission": "Allow NSOMEX Connect to take a profile picture.",
+          "microphonePermission": false
+        }
       ]
     ],
     "experiments": {

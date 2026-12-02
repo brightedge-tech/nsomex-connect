@@ -15,6 +15,7 @@ import { getTranslations } from '../../lib/translations';
 import { getLocalDateString } from '../../lib/dateTime';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 import { createMarketplaceInquiryId, startMarketplaceInquiry } from '../../lib/marketplace';
+import ProfileAvatar from '../../components/ProfileAvatar';
 
 type ProviderProfile = {
   provider_id: string;
@@ -730,18 +731,11 @@ export default function ProviderDetailScreen() {
               {profile.cover_image_url ? (
                 <Image source={{ uri: profile.cover_image_url }} style={styles.coverImage} />
               ) : null}
-              {profile.logo_url || profile.avatar_url ? (
-                <Image
-                  source={{ uri: profile.logo_url ?? profile.avatar_url ?? '' }}
-                  style={styles.avatar}
-                />
-              ) : (
-                <View style={styles.avatarFallback}>
-                  <Text style={styles.avatarInitial}>
-                    {profile.professional_name.slice(0, 1).toUpperCase()}
-                  </Text>
-                </View>
-              )}
+              <ProfileAvatar
+                uri={profile.logo_url ?? profile.avatar_url}
+                name={profile.professional_name}
+                size={76}
+              />
               <Text style={styles.name}>{profile.professional_name}</Text>
               {profile.verification_status === 'verified' ? (
                 <View style={styles.verifiedBadge}>
