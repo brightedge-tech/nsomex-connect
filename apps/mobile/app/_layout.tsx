@@ -155,7 +155,8 @@ function useAuthenticationGuard() {
 
   const returnTo = appendQueryParams(pathname, searchParams);
   const routeRole = pathname.startsWith('/provider/') ? 'provider' : 'customer';
-  const isPublicRoute = pathname === '/join' || pathname === '/account' || pathname === '/auth/verify';
+  const isPublicRoute =
+    pathname === '/' || pathname === '/join' || pathname === '/account' || pathname === '/auth/verify';
   const requiresDashboardAuth = pathname === '/';
 
   useEffect(() => {
