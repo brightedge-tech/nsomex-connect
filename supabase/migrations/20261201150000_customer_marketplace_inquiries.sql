@@ -340,3 +340,57 @@ CREATE POLICY favorites_insert_self
       )
     )
   );
+
+-- Message notifications are keyed by message and recipient so retries cannot
+-- create duplicate inbox notifications. This column also supports the existing
+-- service-request cancellation notification function in the core schema.
+ALTER TABLE public.notifications
+  ADD COLUMN IF NOT EXISTS dedupe_key text;
+
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe_key_uidx
+  ON public.notifications (dedupe_key)
+  WHERE dedupe_key IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION private.notify_new_message()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  INSERT INTO public.notifications (
+    user_id,
+    type,
+    title,
+    message,
+    related_entity_type,
+    related_entity_id,
+    dedupe_key
+  )
+  SELECT
+    participant.user_id,
+    'new_message',
+    'New message / Nouveau message',
+    left(
+      coalesce(nullif(btrim(NEW.message_text), ''), 'You received a message / Vous avez reçu un message'),
+      5000
+    ),
+    'message',
+    NEW.id,
+    'new-message:' || NEW.id::text || ':' || participant.user_id::text
+  FROM public.conversation_participants AS participant
+  WHERE participant.conversation_id = NEW.conversation_id
+    AND participant.user_id <> NEW.sender_id
+  ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
+
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION private.notify_new_message() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS messages_notify_other_participants ON public.messages;
+CREATE TRIGGER messages_notify_other_participants
+  AFTER INSERT ON public.messages
+  FOR EACH ROW
+  EXECUTE FUNCTION private.notify_new_message();
