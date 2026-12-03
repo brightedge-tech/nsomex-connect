@@ -309,9 +309,12 @@ export default function MarketplaceDashboardScreen() {
     setError('');
     setSponsoredLoadError('');
     try {
-      const { data: userResult, error: userError } = await supabase.auth.getUser();
-      if (userError) throw userError;
-      const userId = userResult.user?.id ?? null;
+      // The marketplace homepage is public. A guest has no auth session,
+      // so read the locally persisted session without treating its absence as an error.
+      const { data: sessionResult, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const user = sessionResult.session?.user ?? null;
+      const userId = user?.id ?? null;
       const [profileResult, categoryResult, professionResult, providerResult, availableResult] =
         await Promise.all([
           userId
@@ -359,8 +362,8 @@ export default function MarketplaceDashboardScreen() {
       setWelcomeName(
         firstName(profile?.display_name) ??
           firstName(profile?.first_name) ??
-          firstName(userResult.user?.user_metadata?.first_name) ??
-          firstName(userResult.user?.user_metadata?.full_name),
+          firstName(user?.user_metadata?.first_name) ??
+          firstName(user?.user_metadata?.full_name),
       );
       setWelcomeAvatarUrl(profile?.avatar_url ?? null);
       const categoryIds = new Set(
