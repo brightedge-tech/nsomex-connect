@@ -154,7 +154,8 @@ const translations = {
       edit: 'Edit',
       cancel: 'Cancel',
       save: 'Save changes',
-      profileSaved: 'Your profile was updated.',
+      saving: 'Saving…',
+      profileSaved: 'Your profile was updated.'
       nameRequired: 'Enter your first and last name.',
       invalidPhone: 'Enter a valid phone number with its country code.',
       bioTooLong: 'Your introduction must be 5,000 characters or fewer.',
@@ -1499,7 +1500,8 @@ const translations = {
       edit: 'Modifier',
       cancel: 'Annuler',
       save: 'Enregistrer',
-      profileSaved: 'Votre profil a été mis à jour.',
+      saving: 'Enregistrement…',
+      profileSaved: 'Votre profil a été mis à jour.'
       nameRequired: 'Saisissez vos prénom et nom.',
       invalidPhone: 'Saisissez un numéro de téléphone valide avec son indicatif.',
       bioTooLong: 'Votre présentation doit contenir au maximum 5 000 caractères.',
