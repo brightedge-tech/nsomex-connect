@@ -509,8 +509,8 @@ export default function ProfileScreen() {
         first_name: string;
         last_name: string;
         display_name: string;
-        phone?: string;
-        bio?: string;
+        phone: string | null;
+        bio: string | null;
         country_id?: string | null;
         region_id?: string | null;
         city_id?: string | null;
@@ -529,8 +529,8 @@ export default function ProfileScreen() {
         updates.city_id = cityId || null;
       }
       const parsedPhone = phone.trim() ? parsePhoneNumberFromString(phone.trim()) : undefined;
-      if (parsedPhone) updates.phone = parsedPhone.number;
-      if (bio.trim()) updates.bio = bio.trim();
+      updates.phone = parsedPhone?.number ?? null;
+      updates.bio = bio.trim() || null;
       const { data, error: updateError } = await supabase
         .from('profiles')
         .update(updates)
@@ -826,12 +826,15 @@ export default function ProfileScreen() {
                   ) : null}
                   <Field label={copy.bio} value={bio} onChangeText={setBio} multiline />
                   <Pressable
-                    style={[styles.primaryButton, (saving || locationLoading) && styles.disabled]}
+                    style={[styles.primaryButton, saving && styles.disabled]}
                     onPress={() => void saveProfile()}
-                    disabled={saving || locationLoading}
+                    disabled={saving}
                   >
                     {saving ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                      <View style={styles.row}>
+                        <ActivityIndicator color="#FFFFFF" />
+                        <Text style={styles.primaryText}>{copy.saving}</Text>
+                      </View>
                     ) : (
                       <Text style={styles.primaryText}>{copy.save}</Text>
                     )}
