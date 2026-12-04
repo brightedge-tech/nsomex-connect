@@ -925,24 +925,24 @@ export default function MarketplaceDashboardScreen() {
                   onAction={() => openRoute('/services')}
                 />
                 <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalContent}
-              >
-                {popularProfessions.map((profession) => (
-                  <Pressable
-                    key={profession.id}
-                    style={styles.popularCard}
-                    onPress={() => openProfession(profession)}
-                    accessibilityRole="button"
-                    accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
-                  >
-                    <Text style={styles.popularName} numberOfLines={2}>
-                      {profession.name}
-                    </Text>
-                    <Text style={styles.popularArrow}>›</Text>
-                  </Pressable>
-                ))}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.horizontalContent}
+                >
+                  {popularProfessions.map((profession) => (
+                    <Pressable
+                      key={profession.id}
+                      style={styles.popularCard}
+                      onPress={() => openProfession(profession)}
+                      accessibilityRole="button"
+                      accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
+                    >
+                      <Text style={styles.popularName} numberOfLines={2}>
+                        {profession.name}
+                      </Text>
+                      <Text style={styles.popularArrow}>›</Text>
+                    </Pressable>
+                  ))}
                 </ScrollView>
               </>
             ) : null}
@@ -959,7 +959,6 @@ export default function MarketplaceDashboardScreen() {
                   language={language}
                   onOpen={openProviderCard}
                 />
-                {!availableProviders.length ? <EmptyState title={copy.noNearbyProfessionals} /> : null}
               </>
             ) : null}
 
@@ -975,7 +974,6 @@ export default function MarketplaceDashboardScreen() {
                   language={language}
                   onOpen={openProviderCard}
                 />
-                {!providers.length ? <EmptyState title={copy.noFeaturedBusinesses} /> : null}
               </>
             ) : null}
             {homepageSectionVisible('featured_restaurants') && restaurantProviders.length > 0 ? (
@@ -990,7 +988,6 @@ export default function MarketplaceDashboardScreen() {
                   language={language}
                   onOpen={openProviderCard}
                 />
-                {!restaurantProviders.length ? <EmptyState title={copy.noRestaurants} /> : null}
               </>
             ) : null}
             {homepageSectionVisible('featured_transport') && transportProviders.length > 0 ? (
@@ -1005,7 +1002,6 @@ export default function MarketplaceDashboardScreen() {
                   language={language}
                   onOpen={openProviderCard}
                 />
-                {!transportProviders.length ? <EmptyState title={copy.noTransportProviders} /> : null}
               </>
             ) : null}
 
@@ -1024,46 +1020,46 @@ export default function MarketplaceDashboardScreen() {
                   onAction={() => openRoute('/products')}
                 />
                 <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalContent}
-              >
-                {featuredProducts.map((product) => (
-                  <Pressable
-                    key={product.id}
-                    style={styles.productCard}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/products/[id]',
-                        params: { id: product.id, language },
-                      } as unknown as Href)
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel={copy.openProduct.replace('{name}', product.name)}
-                  >
-                    {product.image_url ? (
-                      <Image source={{ uri: product.image_url }} style={styles.productImage} />
-                    ) : (
-                      <View style={styles.productImageFallback}>
-                        <Text style={styles.productImageFallbackText}>NSOMEX</Text>
-                      </View>
-                    )}
-                    <Text style={styles.productName} numberOfLines={2}>
-                      {product.name}
-                    </Text>
-                    <Text style={styles.productProvider} numberOfLines={1}>
-                      {product.provider_name}
-                    </Text>
-                    {product.price !== null ? (
-                      <Text style={styles.productPrice}>
-                        {product.currency_code ?? 'XAF'}{' '}
-                        {new Intl.NumberFormat(language === 'fr' ? 'fr-CM' : 'en-CM').format(
-                          Number(product.price),
-                        )}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.horizontalContent}
+                >
+                  {featuredProducts.map((product) => (
+                    <Pressable
+                      key={product.id}
+                      style={styles.productCard}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/products/[id]',
+                          params: { id: product.id, language },
+                        } as unknown as Href)
+                      }
+                      accessibilityRole="button"
+                      accessibilityLabel={copy.openProduct.replace('{name}', product.name)}
+                    >
+                      {product.image_url ? (
+                        <Image source={{ uri: product.image_url }} style={styles.productImage} />
+                      ) : (
+                        <View style={styles.productImageFallback}>
+                          <Text style={styles.productImageFallbackText}>NSOMEX</Text>
+                        </View>
+                      )}
+                      <Text style={styles.productName} numberOfLines={2}>
+                        {product.name}
                       </Text>
-                    ) : null}
-                  </Pressable>
-                ))}
+                      <Text style={styles.productProvider} numberOfLines={1}>
+                        {product.provider_name}
+                      </Text>
+                      {product.price !== null ? (
+                        <Text style={styles.productPrice}>
+                          {product.currency_code ?? 'XAF'}{' '}
+                          {new Intl.NumberFormat(language === 'fr' ? 'fr-CM' : 'en-CM').format(
+                            Number(product.price),
+                          )}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  ))}
                 </ScrollView>
               </>
             ) : null}
