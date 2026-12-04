@@ -163,7 +163,9 @@ export default function AccountScreen() {
   const [year, setYear] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [providerType, setProviderType] = useState<'restaurant' | 'business'>('business');
+  const [providerType, setProviderType] = useState<
+    'individual' | 'restaurant' | 'business' | 'transportation'
+  >('individual');
   const [countries, setCountries] = useState<ReferenceOption[]>([]);
   const [regions, setRegions] = useState<ReferenceOption[]>([]);
   const [cities, setCities] = useState<ReferenceOption[]>([]);
@@ -687,29 +689,41 @@ export default function AccountScreen() {
                   <>
                     <Text style={styles.sectionTitle}>What type of provider are you?</Text>
                     <View style={styles.typeRow}>
-                      {(['restaurant', 'business'] as const).map((type) => (
-                        <Pressable
-                          key={type}
-                          style={[styles.typeCard, providerType === type && styles.typeCardActive]}
-                          onPress={() => setProviderType(type)}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: providerType === type }}
-                        >
-                          <Text
-                            style={[
-                              styles.typeTitle,
-                              providerType === type && styles.typeTitleActive,
-                            ]}
+                      {(['individual', 'business', 'restaurant', 'transportation'] as const).map(
+                        (type) => (
+                          <Pressable
+                            key={type}
+                            style={[styles.typeCard, providerType === type && styles.typeCardActive]}
+                            onPress={() => setProviderType(type)}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: providerType === type }}
                           >
-                            {type === 'restaurant' ? 'Restaurant' : 'Business'}
-                          </Text>
-                          <Text style={styles.typeDescription}>
-                            {type === 'restaurant'
-                              ? 'Restaurant, café or food service'
-                              : 'Company, shop or professional business'}
-                          </Text>
-                        </Pressable>
-                      ))}
+                            <Text
+                              style={[
+                                styles.typeTitle,
+                                providerType === type && styles.typeTitleActive,
+                              ]}
+                            >
+                              {type === 'individual'
+                                ? 'Individual professional'
+                                : type === 'restaurant'
+                                  ? 'Restaurant'
+                                  : type === 'transportation'
+                                    ? 'Transport provider'
+                                    : 'Business'}
+                            </Text>
+                            <Text style={styles.typeDescription}>
+                              {type === 'individual'
+                                ? 'Independent tradespeople and skilled professionals'
+                                : type === 'restaurant'
+                                  ? 'Restaurant, café or food service'
+                                  : type === 'transportation'
+                                    ? 'Taxi, delivery, cargo and logistics services'
+                                    : 'Company, shop or professional business'}
+                            </Text>
+                          </Pressable>
+                        ),
+                      )}
                     </View>
                   </>
                 )}
@@ -1015,9 +1029,12 @@ const styles = StyleSheet.create({
   pickerPlaceholder: { flex: 1, color: '#89958B', fontSize: 14 },
   chevron: { color: '#16804A', fontSize: 20, fontWeight: '800' },
   disabled: { opacity: 0.55 },
-  typeRow: { flexDirection: 'row', gap: 10 },
+  typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   typeCard: {
-    flex: 1,
+    width: '48%',
+    flexBasis: '48%',
+    flexGrow: 0,
+    flexShrink: 1,
     minWidth: 0,
     borderWidth: 1,
     borderColor: '#DDE6DE',
