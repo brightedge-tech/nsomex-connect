@@ -867,6 +867,47 @@ export default function MarketplaceDashboardScreen() {
               })}
             </View>
 
+            <View style={styles.professionalJoinCard}>
+              <Text style={styles.professionalJoinTitle}>
+                {language === 'fr' ? 'Vous êtes un professionnel ?' : 'Are you a professional?'}
+              </Text>
+              <Text style={styles.professionalJoinDescription}>
+                {language === 'fr'
+                  ? 'Rejoignez NSOMEX Connect et développez votre activité.'
+                  : 'Join NSOMEX Connect and grow your professional business.'}
+              </Text>
+              <View style={styles.professionalJoinActions}>
+                <Pressable
+                  style={styles.professionalJoinPrimary}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/account',
+                      params: { role: 'provider', mode: 'signup', language },
+                    } as unknown as Href)
+                  }
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.professionalJoinPrimaryText}>
+                    {language === 'fr' ? 'Inscription professionnelle' : 'Professional Sign Up'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={styles.professionalJoinSecondary}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/account',
+                      params: { role: 'provider', mode: 'login', language },
+                    } as unknown as Href)
+                  }
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.professionalJoinSecondaryText}>
+                    {language === 'fr' ? 'Connexion' : 'Professional Sign In'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
             {error ? (
               <View style={styles.errorCard}>
                 <Text style={styles.errorText}>{error}</Text>
@@ -876,13 +917,14 @@ export default function MarketplaceDashboardScreen() {
               </View>
             ) : null}
 
-            <SectionHeader
-              title={copy.popularServices}
-              actionLabel={copy.viewAll}
-              onAction={() => openRoute('/services')}
-            />
             {popularProfessions.length ? (
-              <ScrollView
+              <>
+                <SectionHeader
+                  title={copy.popularServices}
+                  actionLabel={copy.viewAll}
+                  onAction={() => openRoute('/services')}
+                />
+                <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.horizontalContent}
@@ -901,12 +943,11 @@ export default function MarketplaceDashboardScreen() {
                     <Text style={styles.popularArrow}>›</Text>
                   </Pressable>
                 ))}
-              </ScrollView>
-            ) : (
-              <EmptyState title={copy.noPopularServices} />
-            )}
+                </ScrollView>
+              </>
+            ) : null}
 
-            {homepageSectionVisible('nearby_professionals') ? (
+            {homepageSectionVisible('nearby_professionals') && availableProviders.length > 0 ? (
               <>
                 <SectionHeader
                   title={homepageSectionTitle('nearby_professionals', copy.nearbyProfessionals)}
@@ -922,7 +963,7 @@ export default function MarketplaceDashboardScreen() {
               </>
             ) : null}
 
-            {homepageSectionVisible('featured_businesses') ? (
+            {homepageSectionVisible('featured_businesses') && providers.length > 0 ? (
               <>
                 <SectionHeader
                   title={homepageSectionTitle('featured_businesses', copy.featuredBusinesses)}
@@ -937,7 +978,7 @@ export default function MarketplaceDashboardScreen() {
                 {!providers.length ? <EmptyState title={copy.noFeaturedBusinesses} /> : null}
               </>
             ) : null}
-            {homepageSectionVisible('featured_restaurants') ? (
+            {homepageSectionVisible('featured_restaurants') && restaurantProviders.length > 0 ? (
               <>
                 <SectionHeader
                   title={homepageSectionTitle('featured_restaurants', copy.restaurantsSection)}
@@ -952,7 +993,7 @@ export default function MarketplaceDashboardScreen() {
                 {!restaurantProviders.length ? <EmptyState title={copy.noRestaurants} /> : null}
               </>
             ) : null}
-            {homepageSectionVisible('featured_transport') ? (
+            {homepageSectionVisible('featured_transport') && transportProviders.length > 0 ? (
               <>
                 <SectionHeader
                   title={homepageSectionTitle('featured_transport', copy.transportProviders)}
@@ -968,11 +1009,6 @@ export default function MarketplaceDashboardScreen() {
               </>
             ) : null}
 
-            <SectionHeader
-              title={copy.featuredProducts}
-              actionLabel={copy.viewAllProducts}
-              onAction={() => openRoute('/products')}
-            />
             {productFeedError ? (
               <View style={styles.errorCard}>
                 <Text style={styles.errorText}>{productFeedError}</Text>
@@ -981,7 +1017,13 @@ export default function MarketplaceDashboardScreen() {
                 </Pressable>
               </View>
             ) : featuredProducts.length ? (
-              <ScrollView
+              <>
+                <SectionHeader
+                  title={copy.featuredProducts}
+                  actionLabel={copy.viewAllProducts}
+                  onAction={() => openRoute('/products')}
+                />
+                <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.horizontalContent}
@@ -1022,21 +1064,20 @@ export default function MarketplaceDashboardScreen() {
                     ) : null}
                   </Pressable>
                 ))}
-              </ScrollView>
-            ) : (
-              <EmptyState title={copy.noFeaturedProducts} />
-            )}
+                </ScrollView>
+              </>
+            ) : null}
 
-            <SectionHeader title={copy.recentlyAdded} />
-            {providers.length ? (
-              <HorizontalProviders
-                providers={providers.slice(0, 8)}
-                language={language}
-                onOpen={(provider) => openProvider(provider.provider_id)}
-              />
-            ) : (
-              <EmptyState title={copy.noFeaturedBusinesses} />
-            )}
+            {providers.length > 0 ? (
+              <>
+                <SectionHeader title={copy.recentlyAdded} />
+                <HorizontalProviders
+                  providers={providers.slice(0, 8)}
+                  language={language}
+                  onOpen={(provider) => openProvider(provider.provider_id)}
+                />
+              </>
+            ) : null}
 
           </>
         )}
@@ -1173,8 +1214,10 @@ const styles = StyleSheet.create({
   homeBannerDescription: { color: '#E8F4EB', fontSize: 12, lineHeight: 17, marginTop: 5 },
   sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 22 },
   sectionCard: {
-    width: '48.5%',
-    minWidth: 150,
+    width: '48%',
+    flexBasis: '48%',
+    minWidth: 0,
+    flexShrink: 1,
     height: 118,
     borderRadius: 16,
     overflow: 'hidden',
@@ -1189,6 +1232,38 @@ const styles = StyleSheet.create({
   },
   sectionTitleText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
   sectionSubtitle: { color: '#DDF2E4', fontSize: 11, lineHeight: 15, marginTop: 4 },
+  professionalJoinCard: {
+    marginTop: 18,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE9DF',
+    backgroundColor: '#FFFFFF',
+  },
+  professionalJoinTitle: { color: '#15251A', fontSize: 17, fontWeight: '900' },
+  professionalJoinDescription: { color: '#66736A', fontSize: 12, lineHeight: 18, marginTop: 5 },
+  professionalJoinActions: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  professionalJoinPrimary: {
+    flex: 1,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    backgroundColor: '#16804A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  professionalJoinPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  professionalJoinSecondary: {
+    flex: 1,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#16804A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  professionalJoinSecondaryText: { color: '#16804A', fontSize: 12, fontWeight: '900' },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
