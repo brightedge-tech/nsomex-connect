@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   ImageBackground,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,6 +39,8 @@ type Provider = {
   campaign_id?: string;
   placement_key?: string;
 };
+
+type Country = { id: string; name: string };
 
 type Profession = {
   id: string;
@@ -76,7 +79,7 @@ type HomepageContent = {
   }[];
 };
 
-const SECTION_ORDER: SectionKey[] = ['services', 'businesses', 'restaurants', 'transport'];
+const SECTION_ORDER: SectionKey[] = ['restaurants', 'transport', 'services', 'businesses'];
 
 const SECTION_PATHS: Record<SectionKey, string> = {
   services: '/services',
@@ -302,6 +305,9 @@ export default function MarketplaceDashboardScreen() {
   const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [countries, setCountries] = useState<Country[]>([]);
+  const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
+  const [countryPickerVisible, setCountryPickerVisible] = useState(false);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadDashboard = useCallback(async () => {
@@ -613,6 +619,31 @@ export default function MarketplaceDashboardScreen() {
   }
 
   useEffect(() => {
+    let active = true;
+    void supabase
+      .from('countries')
+      .select('id, name')
+      .eq('is_active', true)
+      .order('name')
+      .limit(500)
+      .then(({ data, error: countryError }) => {
+        if (!active) return;
+        if (countryError) {
+          console.warn('Unable to load country options:', countryError.message);
+          return;
+        }
+        const options = (data ?? []) as Country[];
+        setCountries(options);
+        setSelectedCountry(
+          options.find((country) => country.name.toLowerCase() === 'cameroon') ?? options[0] ?? null,
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
@@ -658,9 +689,9 @@ export default function MarketplaceDashboardScreen() {
   }
 
   const searchActive = searchQuery.trim().length >= 2;
-  const domainCards =
-    homepageContent?.domain_cards ??
-    SECTION_ORDER.map((section, index) => ({
+  const domainCards = SECTION_ORDER.map((section, index) => {
+    const configured = homepageContent?.domain_cards.find((card) => card.card_key === section);
+    return configured ?? {
       card_key: section,
       title:
         section === 'services'
@@ -680,7 +711,8 @@ export default function MarketplaceDashboardScreen() {
               : copy.transportSubtitle,
       image_path: null,
       sort_order: index,
-    }));
+    };
+  });
   const homepageSectionTitle = (sectionKey: string, fallback: string) =>
     homepageContent?.sections.find((section) => section.section_key === sectionKey)?.title ??
     fallback;
@@ -720,18 +752,32 @@ export default function MarketplaceDashboardScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.welcomeTitle}>
-          {welcomeName ? copy.welcome.replace('{name}', welcomeName) : copy.guestWelcome}
-        </Text>
-        <Pressable
-          style={styles.locationButton}
-          onPress={() => openProviders()}
-          accessibilityRole="button"
-          accessibilityLabel={copy.changeLocation}
+        <ImageBackground
+          source={{
+            uri: 'https://images.unsplash.com/photo-1519501025264-65ba15a82390?auto=format&fit=crop&w=1400&q=85',
+          }}
+          style={styles.welcomeHero}
+          imageStyle={styles.welcomeHeroImage}
         >
-          <Text style={styles.location}>
-            ⌖ {copy.location} · {copy.changeLocation}
-          </Text>
+          <View style={styles.welcomeHeroOverlay}>
+            <View style={styles.welcomeHeroCopy}>
+              <Text style={styles.welcomeTitle}>
+                {welcomeName ? copy.welcome.replace('{name}', welcomeName) : 'Welcome to NSOMEX Connect'}
+              </Text>
+              <Text style={styles.welcomeTagline}>Connecting people, services and businesses.</Text>
+            </View>
+            <Text style={styles.welcomeGlobe} accessibilityLabel="Global connections">🌍</Text>
+          </View>
+        </ImageBackground>
+
+        <Pressable
+          style={styles.countryPickerButton}
+          onPress={() => setCountryPickerVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Choose country"
+        >
+          <Text style={styles.countryPickerLabel}>⌖  Choose country</Text>
+          <Text style={styles.countryPickerValue}>{selectedCountry?.name ?? 'Select a country'}  ⌄</Text>
         </Pressable>
 
         <View style={styles.searchCard}>
@@ -790,6 +836,78 @@ export default function MarketplaceDashboardScreen() {
           </View>
         ) : null}
 
+        <View style={styles.sectionGrid}>
+          {domainCards.map((card) => {
+            const imageUrl = card.image_path
+              ? supabase.storage
+                  .from('admin-public-media')
+                  .getPublicUrl(card.image_path).data.publicUrl
+              : null;
+            return (
+              <Pressable
+                key={card.card_key}
+                style={styles.sectionCard}
+                onPress={() => openSection(card.card_key)}
+                accessibilityRole="button"
+                accessibilityLabel={card.title}
+              >
+                <ImageBackground
+                  source={imageUrl ? { uri: imageUrl } : SECTION_IMAGES[card.card_key]}
+                  style={styles.sectionImage}
+                >
+                  <View style={styles.sectionOverlay}>
+                    <Text style={styles.sectionTitleText}>{card.title}</Text>
+                    <Text style={styles.sectionSubtitle} numberOfLines={2}>
+                      {card.description}
+                    </Text>
+                  </View>
+                </ImageBackground>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.professionalJoinCard}>
+          <Text style={styles.professionalJoinTitle}>
+            {language === 'fr' ? 'Vous êtes un professionnel ?' : 'Are you a professional?'}
+          </Text>
+          <Text style={styles.professionalJoinDescription}>
+            {language === 'fr'
+              ? 'Inscrivez votre restaurant, votre activité de transport, votre service ou votre entreprise.'
+              : 'Register your restaurant, transport service, professional service or business.'}
+          </Text>
+          <View style={styles.professionalJoinActions}>
+            <Pressable
+              style={styles.professionalJoinPrimary}
+              onPress={() =>
+                router.push({
+                  pathname: '/account',
+                  params: { role: 'provider', mode: 'signup', language },
+                } as unknown as Href)
+              }
+              accessibilityRole="button"
+            >
+              <Text style={styles.professionalJoinPrimaryText}>
+                {language === 'fr' ? 'Inscription professionnelle' : 'Professional Sign Up'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={styles.professionalJoinSecondary}
+              onPress={() =>
+                router.push({
+                  pathname: '/account',
+                  params: { role: 'provider', mode: 'login', language },
+                } as unknown as Href)
+              }
+              accessibilityRole="button"
+            >
+              <Text style={styles.professionalJoinSecondaryText}>
+                {language === 'fr' ? 'Connexion professionnelle' : 'Professional Sign In'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
         {loading ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color="#16804A" />
@@ -836,78 +954,6 @@ export default function MarketplaceDashboardScreen() {
                 </Pressable>
               );
             })}
-            <View style={styles.sectionGrid}>
-              {domainCards.map((card) => {
-                const imageUrl = card.image_path
-                  ? supabase.storage
-                      .from('admin-public-media')
-                      .getPublicUrl(card.image_path).data.publicUrl
-                  : null;
-                return (
-                  <Pressable
-                    key={card.card_key}
-                    style={styles.sectionCard}
-                    onPress={() => openSection(card.card_key)}
-                    accessibilityRole="button"
-                    accessibilityLabel={card.title}
-                  >
-                    <ImageBackground
-                      source={imageUrl ? { uri: imageUrl } : SECTION_IMAGES[card.card_key]}
-                      style={styles.sectionImage}
-                    >
-                      <View style={styles.sectionOverlay}>
-                        <Text style={styles.sectionTitleText}>{card.title}</Text>
-                        <Text style={styles.sectionSubtitle} numberOfLines={2}>
-                          {card.description}
-                        </Text>
-                      </View>
-                    </ImageBackground>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={styles.professionalJoinCard}>
-              <Text style={styles.professionalJoinTitle}>
-                {language === 'fr' ? 'Vous êtes un professionnel ?' : 'Are you a professional?'}
-              </Text>
-              <Text style={styles.professionalJoinDescription}>
-                {language === 'fr'
-                  ? 'Rejoignez NSOMEX Connect et développez votre activité.'
-                  : 'Join NSOMEX Connect and grow your professional business.'}
-              </Text>
-              <View style={styles.professionalJoinActions}>
-                <Pressable
-                  style={styles.professionalJoinPrimary}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/account',
-                      params: { role: 'provider', mode: 'signup', language },
-                    } as unknown as Href)
-                  }
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.professionalJoinPrimaryText}>
-                    {language === 'fr' ? 'Inscription professionnelle' : 'Professional Sign Up'}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={styles.professionalJoinSecondary}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/account',
-                      params: { role: 'provider', mode: 'login', language },
-                    } as unknown as Href)
-                  }
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.professionalJoinSecondaryText}>
-                    {language === 'fr' ? 'Connexion' : 'Professional Sign In'}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-
             {error ? (
               <View style={styles.errorCard}>
                 <Text style={styles.errorText}>{error}</Text>
@@ -1079,14 +1125,54 @@ export default function MarketplaceDashboardScreen() {
         )}
       </ScrollView>
 
+      <Modal
+        visible={countryPickerVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCountryPickerVisible(false)}
+      >
+        <View style={styles.countryModalBackdrop}>
+          <View style={styles.countryModalCard}>
+            <View style={styles.countryModalHeader}>
+              <Text style={styles.countryModalTitle}>Choose your country</Text>
+              <Pressable onPress={() => setCountryPickerVisible(false)} accessibilityRole="button">
+                <Text style={styles.countryModalClose}>Close</Text>
+              </Pressable>
+            </View>
+            <ScrollView style={styles.countryList} keyboardShouldPersistTaps="handled">
+              {countries.map((country) => (
+                <Pressable
+                  key={country.id}
+                  style={styles.countryOption}
+                  onPress={() => {
+                    setSelectedCountry(country);
+                    setCountryPickerVisible(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: selectedCountry?.id === country.id }}
+                >
+                  <Text style={styles.countryOptionText}>{country.name}</Text>
+                  <Text style={styles.countryOptionCheck}>
+                    {selectedCountry?.id === country.id ? '✓' : ''}
+                  </Text>
+                </Pressable>
+              ))}
+              {!countries.length ? (
+                <Text style={styles.countryEmpty}>Country list is unavailable. Please try again.</Text>
+              ) : null}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       <View style={styles.bottomNav}>
         {(
           [
             { key: 'home', label: copy.home, pathname: '/', active: true },
-            { key: 'explore', label: copy.explore, pathname: '/providers', active: false },
-            { key: 'messages', label: copy.messages, pathname: '/messages', active: false },
             { key: 'bookings', label: copy.bookings, pathname: '/bookings', active: false },
+            { key: 'messages', label: copy.messages, pathname: '/messages', active: false },
             { key: 'account', label: copy.account, pathname: '/customer', active: false },
+            { key: 'explore', label: copy.explore, pathname: '/providers', active: false },
           ] as const
         ).map((item) => (
           <Pressable
@@ -1126,6 +1212,40 @@ export default function MarketplaceDashboardScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F8F5' },
+  countryModalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(12, 30, 20, 0.42)',
+  },
+  countryModalCard: {
+    maxHeight: '76%',
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 28,
+  },
+  countryModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 12,
+  },
+  countryModalTitle: { color: '#15251A', fontSize: 18, fontWeight: '900' },
+  countryModalClose: { color: '#16804A', fontSize: 14, fontWeight: '800' },
+  countryList: { flexGrow: 0 },
+  countryOption: {
+    minHeight: 48,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF2EE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  countryOptionText: { color: '#263B2D', fontSize: 15, fontWeight: '600' },
+  countryOptionCheck: { color: '#16804A', fontSize: 18, fontWeight: '900' },
+  countryEmpty: { color: '#66736A', paddingVertical: 20 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1159,9 +1279,40 @@ const styles = StyleSheet.create({
   },
   profileInitial: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
   content: { padding: 16, paddingBottom: 28 },
-  welcomeTitle: { color: '#15251A', fontSize: 24, fontWeight: '900', lineHeight: 30 },
-  location: { color: '#66736A', fontSize: 13, fontWeight: '700', marginTop: 5 },
-  locationButton: { alignSelf: 'flex-start' },
+  welcomeHero: {
+    height: 196,
+    marginBottom: 14,
+    borderRadius: 18,
+    overflow: 'hidden',
+    backgroundColor: '#164A37',
+  },
+  welcomeHeroImage: { borderRadius: 18 },
+  welcomeHeroOverlay: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 18,
+    backgroundColor: 'rgba(5, 35, 27, 0.38)',
+  },
+  welcomeHeroCopy: { flex: 1, paddingRight: 8 },
+  welcomeTitle: { color: '#FFFFFF', fontSize: 27, fontWeight: '900', lineHeight: 33 },
+  welcomeTagline: { color: '#F0FFF5', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 8 },
+  welcomeGlobe: { fontSize: 66, textShadowColor: 'rgba(0,0,0,0.3)', textShadowRadius: 8 },
+  countryPickerButton: {
+    minHeight: 52,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: '#D7E6DC',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    marginBottom: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  countryPickerLabel: { color: '#66736A', fontSize: 13, fontWeight: '700' },
+  countryPickerValue: { color: '#16804A', fontSize: 14, fontWeight: '900' },
   searchCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -1208,7 +1359,7 @@ const styles = StyleSheet.create({
   },
   homeBannerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
   homeBannerDescription: { color: '#E8F4EB', fontSize: 12, lineHeight: 17, marginTop: 5 },
-  sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 22 },
+  sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18 },
   sectionCard: {
     width: '48%',
     flexBasis: '48%',
@@ -1229,7 +1380,7 @@ const styles = StyleSheet.create({
   sectionTitleText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
   sectionSubtitle: { color: '#DDF2E4', fontSize: 11, lineHeight: 15, marginTop: 4 },
   professionalJoinCard: {
-    marginTop: 18,
+    marginTop: 16,
     padding: 16,
     borderRadius: 16,
     borderWidth: 1,
