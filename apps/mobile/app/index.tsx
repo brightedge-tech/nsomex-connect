@@ -102,25 +102,28 @@ const SECTION_IMAGES: Record<SectionKey, number | { uri: string }> = {
 const SERVICE_IMAGE_BY_SLUG: Record<string, string> = {
   'nail-technician':
     'https://images.fresha.com/locations/location-profile-images/946641/4631414/651014d8-a040-4719-8899-12ac1742006a.jpg?class=venue-gallery-mobile&f_width=3840',
-  'nail-tech':
-    'https://images.fresha.com/locations/location-profile-images/946641/4631414/651014d8-a040-4719-8899-12ac1742006a.jpg?class=venue-gallery-mobile&f_width=3840',
   'massage-therapist':
     'https://i0.wp.com/www.mangwanani.co.za/wp-content/uploads/2024/07/Mangwanani-2-1-2019_MG_3856-EDIT-1.jpg?fit=1600%2C1067&ssl=1',
-  massage:
-    'https://i0.wp.com/www.mangwanani.co.za/wp-content/uploads/2024/07/Mangwanani-2-1-2019_MG_3856-EDIT-1.jpg?fit=1600%2C1067&ssl=1',
+  barber:
+    'https://a.scpr.org/198910_43357366f48775118e292d6d5d6fd81a_original.jpg',
+  hairdresser:
+    'https://images.fresha.com/lead-images/placeholders/barbershop-101.jpg?class=venue-gallery-large',
   plumber:
-    'https://cdn.prod.website-files.com/663a5c1cc93f6c46570b777e/697298f2824df11083ebcca2_daily-tasks-of-plumbers-coursecareers.jpg',
+    'https://rayandsons.co.za/image/black.jpg',
   electrician:
-    'https://cloudinary-proxy.troy8825.workers.dev/dgjv2owk8-ressh.cloudinary.com/dgjv2owk8/image/upload/f_auto/cryolayer/cdn-prod-proxied/663a5c1cc93f6c46570b777e%2F695ebb09ce9d6a977ea2c106_what-it-takes-to-get-hired-electrician-coursecareers.jpg',
+    'https://ghanabid.com/images/landing/contractor.jpg',
+  tailor:
+    'https://www.nssfug.org/site/assets/files/1402/uganda_hiinnovator_04.1237x0-is-pid56882.jpg',
 };
 
 const POPULAR_PROFESSION_SLUGS = [
   'nail-technician',
-  'nail-tech',
   'massage-therapist',
-  'massage',
+  'barber',
+  'hairdresser',
   'plumber',
   'electrician',
+  'tailor',
 ];
 type RPCParams = {
   p_search: string | null;
@@ -827,18 +830,19 @@ export default function MarketplaceDashboardScreen() {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <ImageBackground
-          source={{
-            uri: 'https://images.unsplash.com/photo-1519501025264-65ba15a82390?auto=format&fit=crop&w=1400&q=85',
-          }}
+          source={SECTION_IMAGES.businesses}
           style={styles.welcomeHero}
           imageStyle={styles.welcomeHeroImage}
         >
           <View style={styles.welcomeHeroOverlay}>
             <View style={styles.welcomeHeroCopy}>
+              <Text style={styles.welcomeHeroEyebrow}>DISCOVER · CONNECT · GROW</Text>
               <Text style={styles.welcomeTitle}>
                 {welcomeName ? copy.welcome.replace('{name}', welcomeName) : 'Welcome to NSOMEX Connect'}
               </Text>
-              <Text style={styles.welcomeTagline}>Connecting people, services and businesses.</Text>
+              <Text style={styles.welcomeTagline}>
+                Find trusted local services, talented professionals and businesses.
+              </Text>
             </View>
           </View>
         </ImageBackground>
@@ -1418,24 +1422,36 @@ const styles = StyleSheet.create({
   profileInitial: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
   content: { padding: 16, paddingBottom: 28 },
   welcomeHero: {
-    height: 196,
+    height: 218,
     marginBottom: 14,
-    borderRadius: 18,
+    borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: '#164A37',
+    backgroundColor: '#DDF4E7',
   },
-  welcomeHeroImage: { borderRadius: 18 },
+  welcomeHeroImage: { borderRadius: 20 },
   welcomeHeroOverlay: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 18,
-    backgroundColor: 'rgba(5, 35, 27, 0.18)',
+    padding: 14,
+    backgroundColor: 'rgba(245, 255, 247, 0.20)',
   },
-  welcomeHeroCopy: { flex: 1, paddingRight: 8 },
-  welcomeTitle: { color: '#FFFFFF', fontSize: 27, fontWeight: '900', lineHeight: 33 },
-  welcomeTagline: { color: '#F0FFF5', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 8 },
+  welcomeHeroCopy: {
+    flex: 1,
+    padding: 15,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.88)',
+  },
+  welcomeHeroEyebrow: {
+    color: '#B7791F',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.4,
+    marginBottom: 7,
+  },
+  welcomeTitle: { color: '#153C2A', fontSize: 25, fontWeight: '900', lineHeight: 31 },
+  welcomeTagline: { color: '#365B46', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 8 },
 
   countryPickerButton: {
     minHeight: 52,
