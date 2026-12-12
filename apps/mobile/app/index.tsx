@@ -48,6 +48,7 @@ type Profession = {
   slug: string;
   category_id: string;
   category_slug?: string | null;
+  icon?: string | null;
 };
 type FeaturedProduct = {
   id: string;
@@ -425,7 +426,7 @@ export default function MarketplaceDashboardScreen() {
             .limit(500),
           supabase
             .from('professions')
-            .select('id, name, slug, category_id')
+            .select('id, name, slug, category_id, icon')
             .eq('is_active', true)
             .order('name')
             .limit(1000),
@@ -469,6 +470,7 @@ export default function MarketplaceDashboardScreen() {
           name: profession.name,
           slug: profession.slug,
           category_id: profession.category_id,
+          icon: profession.icon ?? null,
         }));
       setProfessions(activeProfessions);
       setPopularProfessions(
@@ -1072,7 +1074,11 @@ export default function MarketplaceDashboardScreen() {
               accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
             >
               <ImageBackground
-                source={{ uri: SERVICE_IMAGE_BY_SLUG[profession.slug] }}
+                source={{
+                  uri: profession.icon?.startsWith('image:')
+                    ? supabase.storage.from('admin-public-media').getPublicUrl(profession.icon.slice(6)).data.publicUrl
+                    : SERVICE_IMAGE_BY_SLUG[profession.slug],
+                }}
                 style={styles.serviceImage}
                 imageStyle={styles.serviceImageBorder}
               >
