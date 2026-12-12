@@ -27,6 +27,8 @@ type ProviderInfo = {
   publication_status: string;
   active_services: number;
   profile_completion: number;
+  average_rating: number | null;
+  review_count: number;
 };
 type MarketplaceAccess = {
   free_launch_active: boolean;
@@ -95,6 +97,7 @@ export default function ProviderDashboardScreen() {
           areaCountResult,
           hoursCountResult,
           accessResult,
+          reviewsResult,
         ] =
           await Promise.all([
             supabase
@@ -120,11 +123,17 @@ export default function ProviderDashboardScreen() {
             supabase.rpc('get_my_provider_marketplace_access', {
               p_provider_id: providerProfile.provider_id,
             }),
+            supabase
+              .from('provider_public_reviews')
+              .select('rating')
+              .eq('provider_id', providerProfile.provider_id)
+              .limit(500),
           ]);
         if (notificationResult.error) throw notificationResult.error;
         if (serviceCountResult.error) throw serviceCountResult.error;
         if (areaCountResult.error) throw areaCountResult.error;
         if (hoursCountResult.error) throw hoursCountResult.error;
+        if (reviewsResult.error) throw reviewsResult.error;
         if (accessResult.error) {
           setMarketplaceAccess(null);
           setMarketplaceAccessError(copy.accessUnavailable);
@@ -176,6 +185,11 @@ export default function ProviderDashboardScreen() {
           profile_completion: Math.round(
             (completionParts.filter(Boolean).length / completionParts.length) * 100,
           ),
+          average_rating: (reviewsResult.data ?? []).length
+            ? (reviewsResult.data ?? []).reduce((sum, review) => sum + Number(review.rating), 0) /
+              (reviewsResult.data ?? []).length
+            : null,
+          review_count: (reviewsResult.data ?? []).length,
         });
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : copy.dashboardError);
@@ -302,6 +316,20 @@ export default function ProviderDashboardScreen() {
                 <Text style={styles.completion}>
                   {copy.profileCompletion.replace('{percent}', String(provider.profile_completion))}
                 </Text>
+                <View style={styles.ratingRow}>
+                  <Text style={styles.ratingStars}>
+                    {provider.average_rating === null
+                      ? '☆☆☆☆☆'
+                      : '★'.repeat(Math.round(provider.average_rating)) +
+                        '☆'.repeat(5 - Math.round(provider.average_rating))}
+                  </Text>
+                  <Text style={styles.ratingText}>
+                    {provider.average_rating === null
+                      ? 'No customer ratings yet'
+                      : provider.average_rating.toFixed(1) + ' / 5 · ' + provider.review_count + ' ' +
+                        (provider.review_count === 1 ? 'review' : 'reviews')}
+                  </Text>
+                </View>
               </View>
             ) : null}
             {marketplaceAccess?.free_launch_active ? (
@@ -500,6 +528,9 @@ const styles = StyleSheet.create({
   welcomeTitle: { color: '#15251A', fontSize: 18, fontWeight: '900' },
   welcomeStatus: { color: '#16804A', fontSize: 13, fontWeight: '700', marginTop: 8 },
   completion: { color: '#536358', fontSize: 13, marginTop: 7 },
+  ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
+  ratingStars: { color: '#D18B16', fontSize: 17, fontWeight: '900', letterSpacing: 1 },
+  ratingText: { color: '#526358', fontSize: 11, fontWeight: '700', flexShrink: 1 },
   providerSwitcher: { marginBottom: 15 },
   providerChoice: {
     backgroundColor: '#FFFFFF',
