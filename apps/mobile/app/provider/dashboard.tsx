@@ -331,6 +331,25 @@ export default function ProviderDashboardScreen() {
                   </Text>
                 </View>
               </View>
+              {provider.verification_status !== 'verified' &&
+              providerProfiles.find((item) => item.provider_id === provider.provider_id)?.application_id ? (
+                <Pressable
+                  style={styles.verificationButton}
+                  onPress={() => {
+                    const applicationId = providerProfiles.find(
+                      (item) => item.provider_id === provider.provider_id,
+                    )?.application_id;
+                    if (applicationId) {
+                      router.push({
+                        pathname: '/provider/verification/[id]',
+                        params: { id: applicationId, language },
+                      } as Href);
+                    }
+                  }}
+                >
+                  <Text style={styles.verificationButtonText}>Continue verification</Text>
+                </Pressable>
+              ) : null}
             ) : null}
             {marketplaceAccess?.free_launch_active ? (
               <View style={styles.freeLaunchCard}>
@@ -379,6 +398,20 @@ export default function ProviderDashboardScreen() {
                 </View>
               ))}
             </View>
+            <View style={styles.quickActions}>
+              <Pressable style={styles.quickActionCard} onPress={() => open('/provider/services')}>
+                <Text style={styles.quickActionIcon}>＋</Text>
+                <Text style={styles.quickActionTitle}>{copy.manageServices}</Text>
+                <Text style={styles.quickActionHint}>Create and publish your services</Text>
+              </Pressable>
+              <Pressable style={styles.quickActionCard} onPress={() => open('/provider/portfolio')}>
+                <Text style={styles.quickActionIcon}>▧</Text>
+                <Text style={styles.quickActionTitle}>
+                  {getTranslations(language).providerPortfolio.title}
+                </Text>
+                <Text style={styles.quickActionHint}>Upload photos of your work</Text>
+              </Pressable>
+            </View>
 
             {provider?.verification_status === 'verified' ? (
               <>
@@ -405,9 +438,6 @@ export default function ProviderDashboardScreen() {
                 {getTranslations(language).providerProfile.title}
               </Text>
             </Pressable>
-            <Pressable style={styles.secondaryButton} onPress={() => open('/provider/services')}>
-              <Text style={styles.secondaryButtonText}>{copy.manageServices}</Text>
-            </Pressable>
             <Pressable style={styles.secondaryButton} onPress={() => open('/provider/coverage')}>
               <Text style={styles.secondaryButtonText}>{copy.manageCoverage}</Text>
             </Pressable>
@@ -433,11 +463,6 @@ export default function ProviderDashboardScreen() {
                 </Text>
               </Pressable>
             ) : null}
-            <Pressable style={styles.secondaryButton} onPress={() => open('/provider/portfolio')}>
-              <Text style={styles.secondaryButtonText}>
-                {getTranslations(language).providerPortfolio.title}
-              </Text>
-            </Pressable>
 
             <Text style={styles.sectionTitle}>{copy.notifications}</Text>
             {notifications.length ? (
@@ -531,6 +556,13 @@ const styles = StyleSheet.create({
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
   ratingStars: { color: '#D18B16', fontSize: 17, fontWeight: '900', letterSpacing: 1 },
   ratingText: { color: '#526358', fontSize: 11, fontWeight: '700', flexShrink: 1 },
+  verificationButton: { marginTop: 12, paddingVertical: 11, paddingHorizontal: 13, borderRadius: 10, backgroundColor: '#FFF4E5', alignSelf: 'flex-start' },
+  verificationButtonText: { color: '#8A5200', fontSize: 12, fontWeight: '900' },
+  quickActions: { flexDirection: 'row', gap: 10, marginBottom: 15 },
+  quickActionCard: { flex: 1, minHeight: 112, padding: 13, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0' },
+  quickActionIcon: { color: '#16804A', fontSize: 24, fontWeight: '900' },
+  quickActionTitle: { color: '#15251A', fontSize: 13, fontWeight: '900', marginTop: 7 },
+  quickActionHint: { color: '#68776D', fontSize: 10, lineHeight: 15, marginTop: 4 },
   providerSwitcher: { marginBottom: 15 },
   providerChoice: {
     backgroundColor: '#FFFFFF',
