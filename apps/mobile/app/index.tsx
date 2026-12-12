@@ -88,20 +88,39 @@ const SECTION_PATHS: Record<SectionKey, string> = {
   transport: '/transport',
 };
 
-const SECTION_IMAGES: Record<SectionKey, number> = {
-  services: require('../assets/images/welcome-services.png'),
-  businesses: require('../assets/images/welcome-businesses.png'),
+const SECTION_IMAGES: Record<SectionKey, number | { uri: string }> = {
+  services: {
+    uri: 'https://cdn.prod.website-files.com/663a5c1cc93f6c46570b777e/697298f2824df11083ebcca2_daily-tasks-of-plumbers-coursecareers.jpg',
+  },
+  businesses: {
+    uri: 'https://uploads.acordacidade.com.br/2025/07/Empreendedores-negros-Sepromi--1152x768.webp',
+  },
   restaurants: require('../assets/images/welcome-restaurants.png'),
   transport: require('../assets/images/welcome-transport.png'),
 };
 
+const SERVICE_IMAGE_BY_SLUG: Record<string, string> = {
+  'nail-technician':
+    'https://images.fresha.com/locations/location-profile-images/946641/4631414/651014d8-a040-4719-8899-12ac1742006a.jpg?class=venue-gallery-mobile&f_width=3840',
+  'nail-tech':
+    'https://images.fresha.com/locations/location-profile-images/946641/4631414/651014d8-a040-4719-8899-12ac1742006a.jpg?class=venue-gallery-mobile&f_width=3840',
+  'massage-therapist':
+    'https://i0.wp.com/www.mangwanani.co.za/wp-content/uploads/2024/07/Mangwanani-2-1-2019_MG_3856-EDIT-1.jpg?fit=1600%2C1067&ssl=1',
+  massage:
+    'https://i0.wp.com/www.mangwanani.co.za/wp-content/uploads/2024/07/Mangwanani-2-1-2019_MG_3856-EDIT-1.jpg?fit=1600%2C1067&ssl=1',
+  plumber:
+    'https://cdn.prod.website-files.com/663a5c1cc93f6c46570b777e/697298f2824df11083ebcca2_daily-tasks-of-plumbers-coursecareers.jpg',
+  electrician:
+    'https://cloudinary-proxy.troy8825.workers.dev/dgjv2owk8-ressh.cloudinary.com/dgjv2owk8/image/upload/f_auto/cryolayer/cdn-prod-proxied/663a5c1cc93f6c46570b777e%2F695ebb09ce9d6a977ea2c106_what-it-takes-to-get-hired-electrician-coursecareers.jpg',
+};
+
 const POPULAR_PROFESSION_SLUGS = [
+  'nail-technician',
+  'nail-tech',
+  'massage-therapist',
+  'massage',
   'plumber',
   'electrician',
-  'barber',
-  'mechanic',
-  'carpenter',
-  'cleaner',
 ];
 type RPCParams = {
   p_search: string | null;
@@ -195,7 +214,7 @@ function ProviderCard({
             ) : null}
             {provider.sponsored ? (
               <View style={styles.sponsoredBadge}>
-                <Text style={styles.sponsoredBadgeText}>{copy.sponsored}</Text>
+                <Text style={styles.sponsoredBadgeText}>Premium</Text>
               </View>
             ) : null}
             <Text style={styles.availabilityText}>
@@ -275,6 +294,61 @@ function HorizontalProviders({
     >
       {providers.map((provider) => (
         <View key={provider.provider_id} style={styles.horizontalCard}>
+          <ProviderCard provider={provider} language={language} onPress={() => onOpen(provider)} />
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+function LatestServicesMarquee({
+  providers,
+  language,
+  onOpen,
+}: {
+  providers: Provider[];
+  language: Language;
+  onOpen: (provider: Provider) => void;
+}) {
+  const scrollRef = useRef<ScrollView>(null);
+  const offset = useRef(0);
+  const contentWidth = useRef(0);
+
+  useEffect(() => {
+    if (providers.length < 2) return;
+    const timer = setInterval(() => {
+      const loopWidth = contentWidth.current / 2;
+      if (loopWidth <= 0) return;
+      const nextOffset = offset.current + 1.25;
+      if (nextOffset >= loopWidth) {
+        offset.current = 0;
+        scrollRef.current?.scrollTo({ x: 0, animated: false });
+      } else {
+        offset.current = nextOffset;
+        scrollRef.current?.scrollTo({ x: nextOffset, animated: false });
+      }
+    }, 32);
+    return () => clearInterval(timer);
+  }, [providers.length]);
+
+  if (!providers.length) return null;
+  const loopedProviders = [...providers, ...providers];
+  return (
+    <ScrollView
+      ref={scrollRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.horizontalContent}
+      onContentSizeChange={(width) => {
+        contentWidth.current = width;
+      }}
+      onScroll={(event) => {
+        offset.current = event.nativeEvent.contentOffset.x;
+      }}
+      scrollEventThrottle={16}
+    >
+      {loopedProviders.map((provider, index) => (
+        <View key={`${provider.provider_id}-latest-${index}`} style={styles.horizontalCard}>
           <ProviderCard provider={provider} language={language} onPress={() => onOpen(provider)} />
         </View>
       ))}
@@ -766,7 +840,6 @@ export default function MarketplaceDashboardScreen() {
               </Text>
               <Text style={styles.welcomeTagline}>Connecting people, services and businesses.</Text>
             </View>
-            <Text style={styles.welcomeGlobe} accessibilityLabel="Global connections">🌍</Text>
           </View>
         </ImageBackground>
 
@@ -867,44 +940,94 @@ export default function MarketplaceDashboardScreen() {
           })}
         </View>
 
-        <View style={styles.professionalJoinCard}>
-          <Text style={styles.professionalJoinTitle}>
-            {language === 'fr' ? 'Vous êtes un professionnel ?' : 'Are you a professional?'}
+        <View style={styles.joinSection}>
+          <Text style={styles.joinSectionTitle}>
+            {language === 'fr' ? 'Rejoignez NSOMEX Connect' : 'Join NSOMEX Connect'}
           </Text>
-          <Text style={styles.professionalJoinDescription}>
+          <Text style={styles.joinSectionSubtitle}>
             {language === 'fr'
-              ? 'Inscrivez votre restaurant, votre activité de transport, votre service ou votre entreprise.'
-              : 'Register your restaurant, transport service, professional service or business.'}
+              ? 'Trouvez des services ou développez votre activité.'
+              : 'Find trusted services or grow your business.'}
           </Text>
-          <View style={styles.professionalJoinActions}>
-            <Pressable
-              style={styles.professionalJoinPrimary}
-              onPress={() =>
-                router.push({
-                  pathname: '/account',
-                  params: { role: 'provider', mode: 'signup', language },
-                } as unknown as Href)
-              }
-              accessibilityRole="button"
-            >
-              <Text style={styles.professionalJoinPrimaryText}>
-                {language === 'fr' ? 'Inscription professionnelle' : 'Professional Sign Up'}
+          <View style={styles.roleAccessRow}>
+            <View style={styles.roleAccessCard}>
+              <Text style={styles.roleAccessIcon}>⌂</Text>
+              <Text style={styles.roleAccessTitle}>
+                {language === 'fr' ? 'Client' : 'Customer'}
               </Text>
-            </Pressable>
-            <Pressable
-              style={styles.professionalJoinSecondary}
-              onPress={() =>
-                router.push({
-                  pathname: '/account',
-                  params: { role: 'provider', mode: 'login', language },
-                } as unknown as Href)
-              }
-              accessibilityRole="button"
-            >
-              <Text style={styles.professionalJoinSecondaryText}>
-                {language === 'fr' ? 'Connexion professionnelle' : 'Professional Sign In'}
+              <Text style={styles.roleAccessDescription}>
+                {language === 'fr'
+                  ? 'Découvrez et contactez des professionnels.'
+                  : 'Discover and contact trusted professionals.'}
               </Text>
-            </Pressable>
+              <Pressable
+                style={styles.roleAccessPrimary}
+                onPress={() =>
+                  router.push({
+                    pathname: '/account',
+                    params: { role: 'customer', mode: 'signup', language },
+                  } as unknown as Href)
+                }
+                accessibilityRole="button"
+              >
+                <Text style={styles.roleAccessPrimaryText}>
+                  {language === 'fr' ? 'Créer un compte' : 'Customer Sign Up'}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.roleAccessSecondary}
+                onPress={() =>
+                  router.push({
+                    pathname: '/account',
+                    params: { role: 'customer', mode: 'login', language },
+                  } as unknown as Href)
+                }
+                accessibilityRole="button"
+              >
+                <Text style={styles.roleAccessSecondaryText}>
+                  {language === 'fr' ? 'Se connecter' : 'Customer Sign In'}
+                </Text>
+              </Pressable>
+            </View>
+            <View style={styles.roleAccessCard}>
+              <Text style={styles.roleAccessIcon}>✦</Text>
+              <Text style={styles.roleAccessTitle}>
+                {language === 'fr' ? 'Professionnel' : 'Professional'}
+              </Text>
+              <Text style={styles.roleAccessDescription}>
+                {language === 'fr'
+                  ? 'Présentez vos services et développez votre clientèle.'
+                  : 'Showcase your services and reach more customers.'}
+              </Text>
+              <Pressable
+                style={styles.roleAccessPrimary}
+                onPress={() =>
+                  router.push({
+                    pathname: '/account',
+                    params: { role: 'provider', mode: 'signup', language },
+                  } as unknown as Href)
+                }
+                accessibilityRole="button"
+              >
+                <Text style={styles.roleAccessPrimaryText}>
+                  {language === 'fr' ? 'Inscription' : 'Professional Sign Up'}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.roleAccessSecondary}
+                onPress={() =>
+                  router.push({
+                    pathname: '/account',
+                    params: { role: 'provider', mode: 'login', language },
+                  } as unknown as Href)
+                }
+                accessibilityRole="button"
+              >
+                <Text style={styles.roleAccessSecondaryText}>
+                  {language === 'fr' ? 'Connexion' : 'Professional Sign In'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </View>
 
@@ -975,32 +1098,47 @@ export default function MarketplaceDashboardScreen() {
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.horizontalContent}
                 >
-                  {popularProfessions.map((profession) => (
-                    <Pressable
-                      key={profession.id}
-                      style={styles.popularCard}
-                      onPress={() => openProfession(profession)}
-                      accessibilityRole="button"
-                      accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
-                    >
-                      <Text style={styles.popularName} numberOfLines={2}>
-                        {profession.name}
-                      </Text>
-                      <Text style={styles.popularArrow}>›</Text>
-                    </Pressable>
-                  ))}
+                  {popularProfessions
+                    .filter((profession) => Boolean(SERVICE_IMAGE_BY_SLUG[profession.slug]))
+                    .map((profession) => (
+                      <Pressable
+                        key={profession.id}
+                        style={styles.serviceImageCard}
+                        onPress={() => openProfession(profession)}
+                        accessibilityRole="button"
+                        accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
+                      >
+                        <ImageBackground
+                          source={{ uri: SERVICE_IMAGE_BY_SLUG[profession.slug] }}
+                          style={styles.serviceImage}
+                          imageStyle={styles.serviceImageBorder}
+                        >
+                          <View style={styles.serviceImageOverlay}>
+                            <Text style={styles.serviceImageTitle} numberOfLines={2}>
+                              {profession.name}
+                            </Text>
+                            <Text style={styles.serviceImageAction}>Explore service ›</Text>
+                          </View>
+                        </ImageBackground>
+                      </Pressable>
+                    ))}
                 </ScrollView>
               </>
             ) : null}
 
-            {homepageSectionVisible('nearby_professionals') && availableProviders.length > 0 ? (
+            {availableProviders.length > 0 ? (
               <>
                 <SectionHeader
-                  title={homepageSectionTitle('nearby_professionals', copy.nearbyProfessionals)}
+                  title={language === 'fr' ? 'Derniers services' : 'Latest Services'}
                   actionLabel={copy.viewAll}
                   onAction={() => openRoute('/services')}
                 />
-                <HorizontalProviders
+                <Text style={styles.premiumIntro}>
+                  {language === 'fr'
+                    ? 'Les professionnels Premium vérifiés apparaissent en priorité.'
+                    : 'Verified Premium professionals are featured first.'}
+                </Text>
+                <LatestServicesMarquee
                   providers={availableProviders.slice(0, 10)}
                   language={language}
                   onOpen={openProviderCard}
@@ -1211,7 +1349,7 @@ export default function MarketplaceDashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F8F5' },
+  container: { flex: 1, backgroundColor: '#F8FBF8' },
   countryModalBackdrop: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -1293,12 +1431,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 18,
-    backgroundColor: 'rgba(5, 35, 27, 0.38)',
+    backgroundColor: 'rgba(5, 35, 27, 0.18)',
   },
   welcomeHeroCopy: { flex: 1, paddingRight: 8 },
   welcomeTitle: { color: '#FFFFFF', fontSize: 27, fontWeight: '900', lineHeight: 33 },
   welcomeTagline: { color: '#F0FFF5', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 8 },
-  welcomeGlobe: { fontSize: 66, textShadowColor: 'rgba(0,0,0,0.3)', textShadowRadius: 8 },
+
   countryPickerButton: {
     minHeight: 52,
     borderRadius: 13,
@@ -1373,7 +1511,7 @@ const styles = StyleSheet.create({
   sectionImage: { width: '100%', height: '100%' },
   sectionOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(7, 42, 22, 0.52)',
+    backgroundColor: 'rgba(7, 42, 22, 0.32)',
     padding: 12,
     justifyContent: 'flex-end',
   },
@@ -1422,20 +1560,68 @@ const styles = StyleSheet.create({
   sectionAction: { color: '#16804A', fontSize: 13, fontWeight: '800', marginLeft: 12 },
   horizontalContent: { gap: 10, paddingRight: 4 },
   horizontalCard: { width: 292 },
-  popularCard: {
-    width: 150,
-    minHeight: 74,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2EAE3',
-    borderRadius: 14,
-    padding: 13,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  serviceImageCard: {
+    width: 188,
+    height: 132,
+    borderRadius: 15,
+    overflow: 'hidden',
+    backgroundColor: '#DCE9DF',
   },
-  popularName: { color: '#15251A', fontSize: 14, fontWeight: '800', flex: 1, lineHeight: 19 },
-  popularArrow: { color: '#16804A', fontSize: 24, fontWeight: '700', marginLeft: 8 },
+  serviceImage: { width: '100%', height: '100%' },
+  serviceImageBorder: { borderRadius: 15 },
+  serviceImageOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    padding: 12,
+    backgroundColor: 'rgba(8, 35, 25, 0.28)',
+  },
+  serviceImageTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
+  serviceImageAction: { color: '#FFFFFF', fontSize: 10, fontWeight: '800', marginTop: 4 },
+  joinSection: {
+    marginTop: 20,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: '#EFF7F1',
+    borderWidth: 1,
+    borderColor: '#DCE9DF',
+  },
+  joinSectionTitle: { color: '#15251A', fontSize: 19, fontWeight: '900' },
+  joinSectionSubtitle: { color: '#66736A', fontSize: 12, lineHeight: 18, marginTop: 4 },
+  roleAccessRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  roleAccessCard: {
+    flex: 1,
+    minWidth: 0,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#DCE9DF',
+    backgroundColor: '#FFFFFF',
+  },
+  roleAccessIcon: { color: '#16804A', fontSize: 24, fontWeight: '900' },
+  roleAccessTitle: { color: '#15251A', fontSize: 15, fontWeight: '900', marginTop: 5 },
+  roleAccessDescription: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: 5, minHeight: 48 },
+  roleAccessPrimary: {
+    minHeight: 40,
+    marginTop: 10,
+    borderRadius: 9,
+    backgroundColor: '#16804A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  roleAccessPrimaryText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
+  roleAccessSecondary: {
+    minHeight: 36,
+    marginTop: 6,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#16804A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  roleAccessSecondaryText: { color: '#16804A', fontSize: 10, fontWeight: '900' },
+  premiumIntro: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: -5, marginBottom: 10 },
   productCard: {
     width: 210,
     borderRadius: 14,
