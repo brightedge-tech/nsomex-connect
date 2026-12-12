@@ -48,6 +48,7 @@ type Profession = {
   slug: string;
   category_id: string;
   category_slug?: string | null;
+  icon?: string | null;
 };
 type FeaturedProduct = {
   id: string;
@@ -124,6 +125,16 @@ const POPULAR_PROFESSION_SLUGS = [
   'plumber',
   'electrician',
   'tailor',
+];
+
+const SERVICE_CATEGORY_FALLBACK: Profession[] = [
+  { id: 'mock-nails', name: 'Nails', slug: 'nail-technician', category_id: 'mock' },
+  { id: 'mock-massage', name: 'Massage', slug: 'massage-therapist', category_id: 'mock' },
+  { id: 'mock-barber', name: 'Barber', slug: 'barber', category_id: 'mock' },
+  { id: 'mock-hair', name: 'Hair Styling', slug: 'hairdresser', category_id: 'mock' },
+  { id: 'mock-plumbing', name: 'Plumbing', slug: 'plumber', category_id: 'mock' },
+  { id: 'mock-repairs', name: 'Home Repairs', slug: 'electrician', category_id: 'mock' },
+  { id: 'mock-tailor', name: 'Tailoring', slug: 'tailor', category_id: 'mock' },
 ];
 type RPCParams = {
   p_search: string | null;
@@ -415,7 +426,7 @@ export default function MarketplaceDashboardScreen() {
             .limit(500),
           supabase
             .from('professions')
-            .select('id, name, slug, category_id')
+            .select('id, name, slug, category_id, icon')
             .eq('is_active', true)
             .order('name')
             .limit(1000),
@@ -459,12 +470,13 @@ export default function MarketplaceDashboardScreen() {
           name: profession.name,
           slug: profession.slug,
           category_id: profession.category_id,
+          icon: profession.icon ?? null,
         }));
       setProfessions(activeProfessions);
       setPopularProfessions(
         activeProfessions
           .filter((profession) => POPULAR_PROFESSION_SLUGS.includes(profession.slug))
-          .slice(0, 6),
+          .slice(0, 7),
       );
       const visibleProviders = (providerResult.data ?? []) as Provider[];
       const visibleAvailable = ((availableResult.data ?? []) as Provider[]).filter(
@@ -796,6 +808,9 @@ export default function MarketplaceDashboardScreen() {
   const homepageSectionVisible = (sectionKey: string) =>
     homepageContent === null ||
     homepageContent.sections.some((section) => section.section_key === sectionKey);
+  const serviceCategoryCards = popularProfessions.length
+    ? popularProfessions
+    : SERVICE_CATEGORY_FALLBACK;
 
   return (
     <View style={styles.container}>
@@ -1035,6 +1050,51 @@ export default function MarketplaceDashboardScreen() {
           </View>
         </View>
 
+        <SectionHeader
+          title={language === 'fr' ? 'Explorer les services' : 'Explore Services'}
+          actionLabel={language === 'fr' ? 'Tout voir' : 'View all'}
+          onAction={() => openRoute('/services')}
+        />
+        <Text style={styles.categoryIntro}>
+          {language === 'fr'
+            ? 'Choisissez un service et découvrez les professionnels près de vous.'
+            : 'Tap a category to discover professionals and services near you.'}
+        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalContent}
+        >
+          {serviceCategoryCards.map((profession) => (
+            <Pressable
+              key={profession.id}
+              style={styles.serviceImageCard}
+              onPress={() => openProfession(profession)}
+              accessibilityRole="button"
+              accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
+            >
+              <ImageBackground
+                source={{
+                  uri: profession.icon?.startsWith('image:')
+                    ? supabase.storage.from('admin-public-media').getPublicUrl(profession.icon.slice(6)).data.publicUrl
+                    : SERVICE_IMAGE_BY_SLUG[profession.slug],
+                }}
+                style={styles.serviceImage}
+                imageStyle={styles.serviceImageBorder}
+              >
+                <View style={styles.serviceImageOverlay}>
+                  <Text style={styles.serviceImageTitle} numberOfLines={2}>
+                    {profession.name}
+                  </Text>
+                  <Text style={styles.serviceImageAction}>
+                    {language === 'fr' ? 'Découvrir ›' : 'Explore ›'}
+                  </Text>
+                </View>
+              </ImageBackground>
+            </Pressable>
+          ))}
+        </ScrollView>
+
         {loading ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color="#16804A" />
@@ -1088,46 +1148,6 @@ export default function MarketplaceDashboardScreen() {
                   <Text style={styles.retry}>{copy.retry}</Text>
                 </Pressable>
               </View>
-            ) : null}
-
-            {popularProfessions.length ? (
-              <>
-                <SectionHeader
-                  title={copy.popularServices}
-                  actionLabel={copy.viewAll}
-                  onAction={() => openRoute('/services')}
-                />
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.horizontalContent}
-                >
-                  {popularProfessions
-                    .filter((profession) => Boolean(SERVICE_IMAGE_BY_SLUG[profession.slug]))
-                    .map((profession) => (
-                      <Pressable
-                        key={profession.id}
-                        style={styles.serviceImageCard}
-                        onPress={() => openProfession(profession)}
-                        accessibilityRole="button"
-                        accessibilityLabel={copy.openProfession.replace('{name}', profession.name)}
-                      >
-                        <ImageBackground
-                          source={{ uri: SERVICE_IMAGE_BY_SLUG[profession.slug] }}
-                          style={styles.serviceImage}
-                          imageStyle={styles.serviceImageBorder}
-                        >
-                          <View style={styles.serviceImageOverlay}>
-                            <Text style={styles.serviceImageTitle} numberOfLines={2}>
-                              {profession.name}
-                            </Text>
-                            <Text style={styles.serviceImageAction}>Explore service ›</Text>
-                          </View>
-                        </ImageBackground>
-                      </Pressable>
-                    ))}
-                </ScrollView>
-              </>
             ) : null}
 
             {availableProviders.length > 0 ? (
@@ -1435,23 +1455,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 14,
-    backgroundColor: 'rgba(245, 255, 247, 0.20)',
+    backgroundColor: 'rgba(8, 34, 23, 0.24)',
   },
   welcomeHeroCopy: {
     flex: 1,
-    padding: 15,
-    borderRadius: 17,
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
+    padding: 4,
+    backgroundColor: 'transparent',
   },
   welcomeHeroEyebrow: {
-    color: '#B7791F',
+    color: '#FFE5A8',
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 1.4,
     marginBottom: 7,
   },
-  welcomeTitle: { color: '#153C2A', fontSize: 25, fontWeight: '900', lineHeight: 31 },
-  welcomeTagline: { color: '#365B46', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 8 },
+  welcomeTitle: { color: '#FFFFFF', fontSize: 27, fontWeight: '900', lineHeight: 33, textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 5 },
+  welcomeTagline: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', lineHeight: 20, marginTop: 8, textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
 
   countryPickerButton: {
     minHeight: 52,
@@ -1593,6 +1612,7 @@ const styles = StyleSheet.create({
   },
   serviceImageTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
   serviceImageAction: { color: '#FFFFFF', fontSize: 10, fontWeight: '800', marginTop: 4 },
+  categoryIntro: { color: '#66736A', fontSize: 12, lineHeight: 18, marginTop: -5, marginBottom: 10 },
   joinSection: {
     marginTop: 20,
     padding: 14,
@@ -1617,7 +1637,7 @@ const styles = StyleSheet.create({
   roleAccessTitle: { color: '#15251A', fontSize: 15, fontWeight: '900', marginTop: 5 },
   roleAccessDescription: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: 5, minHeight: 48 },
   roleAccessPrimary: {
-    minHeight: 40,
+    minHeight: 46,
     marginTop: 10,
     borderRadius: 9,
     backgroundColor: '#16804A',
@@ -1625,7 +1645,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 5,
   },
-  roleAccessPrimaryText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
+  roleAccessPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
   roleAccessSecondary: {
     minHeight: 36,
     marginTop: 6,
@@ -1636,7 +1656,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 5,
   },
-  roleAccessSecondaryText: { color: '#16804A', fontSize: 10, fontWeight: '900' },
+  roleAccessSecondaryText: { color: '#16804A', fontSize: 12, fontWeight: '900' },
   premiumIntro: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: -5, marginBottom: 10 },
   productCard: {
     width: 210,
