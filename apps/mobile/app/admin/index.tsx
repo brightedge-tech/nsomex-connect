@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -13,7 +14,9 @@ import {
   View,
 } from 'react-native';
 import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
+import * as DocumentPicker from 'expo-document-picker';
 import { supabase } from '../../lib/supabase';
+import { uploadImageWithProgress } from '../../lib/storageUpload';
 import { getTranslations, type Language } from '../../lib/translations';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 
@@ -61,10 +64,14 @@ type CatalogItem = {
   slug: string;
   description: string | null;
   is_active: boolean;
+  icon?: string | null;
   category_id?: string;
   profession_id?: string;
 };
 type ProviderDetails = { profile: string[]; services: string[]; areas: string[] };
+type PickedCatalogImage = DocumentPicker.DocumentPickerAsset;
+const CATALOG_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+const CATALOG_IMAGE_MAX_SIZE = 10 * 1024 * 1024;
 type CustomerDetails = { requests: number; bookings: number };
 type CommercialProviderType = 'service_provider' | 'business' | 'transportation' | 'restaurant';
 type CommercialDraft = {
@@ -164,6 +171,9 @@ export default function AdminDashboardScreen() {
   const [itemDescription, setItemDescription] = useState('');
   const [itemParent, setItemParent] = useState('');
   const [itemActive, setItemActive] = useState(true);
+  const [pickedCatalogImage, setPickedCatalogImage] = useState<PickedCatalogImage | null>(null);
+  const [catalogImagePath, setCatalogImagePath] = useState('');
+  const [catalogImageProgress, setCatalogImageProgress] = useState(0);
   const [saving, setSaving] = useState(false);
   const [statusTarget, setStatusTarget] = useState<Account | null>(null);
   const [suspensionReason, setSuspensionReason] = useState('');
@@ -362,7 +372,7 @@ export default function AdminDashboardScreen() {
           .limit(500),
         supabase
           .from('professions')
-          .select('id, category_id, name, slug, description, is_active')
+          .select('id, category_id, name, slug, description, icon, is_active')
           .order('name')
           .limit(500),
       ]);
@@ -630,7 +640,25 @@ export default function AdminDashboardScreen() {
           : '',
     );
     setItemActive(item?.is_active ?? true);
+    setPickedCatalogImage(null);
+    setCatalogImagePath(item?.icon?.startsWith('image:') ? item.icon.slice(6) : '');
+    setCatalogImageProgress(0);
     setEditorVisible(true);
+  }
+
+  async function chooseCatalogImage() {
+    setError('');
+    try {
+      const result = await DocumentPicker.getDocumentAsync({ type: [...CATALOG_IMAGE_TYPES], multiple: false, copyToCacheDirectory: true });
+      if (result.canceled) return;
+      const image = result.assets[0];
+      if (!image || !CATALOG_IMAGE_TYPES.includes(image.mimeType as (typeof CATALOG_IMAGE_TYPES)[number]) || (image.size !== undefined && image.size > CATALOG_IMAGE_MAX_SIZE)) {
+        throw new Error('Choose a JPG, PNG or WebP image smaller than 10 MB.');
+      }
+      setPickedCatalogImage(image);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to select the category image.');
+    }
   }
 
   async function saveCatalogItem() {
@@ -645,7 +673,7 @@ export default function AdminDashboardScreen() {
     setSaving(true);
     setError('');
     try {
-      const { error: saveError } = await supabase.rpc('admin_save_catalog_item', {
+      const { data: savedId, error: saveError } = await supabase.rpc('admin_save_catalog_item', {
         p_entity: catalogType,
         p_id: editingItem?.id ?? null,
         p_parent_id: itemParent || null,
@@ -655,7 +683,18 @@ export default function AdminDashboardScreen() {
         p_is_active: itemActive,
       });
       if (saveError) throw saveError;
+      if (catalogType === 'profession' && pickedCatalogImage && savedId) {
+        const extension = pickedCatalogImage.mimeType === 'image/png' ? 'png' : pickedCatalogImage.mimeType === 'image/webp' ? 'webp' : 'jpg';
+        const path = `profession-categories/${savedId}/${Date.now().toString(36)}.${extension}`;
+        await uploadImageWithProgress('admin-public-media', path, pickedCatalogImage, setCatalogImageProgress, CATALOG_IMAGE_MAX_SIZE);
+        const { error: imageError } = await supabase.from('professions').update({ icon: `image:${path}` }).eq('id', savedId);
+        if (imageError) {
+          await supabase.storage.from('admin-public-media').remove([path]);
+          throw imageError;
+        }
+      }
       setEditorVisible(false);
+      setPickedCatalogImage(null);
       await loadCatalog();
     } catch (reason) {
       console.error('Unable to save catalog item', reason);
@@ -1260,6 +1299,9 @@ export default function AdminDashboardScreen() {
                       onPress={() => startCatalogEdit(item)}
                       accessibilityRole="button"
                     >
+                      {item.icon?.startsWith('image:') ? (
+                        <Image source={{ uri: supabase.storage.from('admin-public-media').getPublicUrl(item.icon.slice(6)).data.publicUrl }} style={styles.catalogImageThumb} />
+                      ) : null}
                       <Text style={styles.rowTitle}>{item.name}</Text>
                       <Text style={styles.muted}>{item.slug}</Text>
                       {item.description ? (
@@ -1739,6 +1781,22 @@ export default function AdminDashboardScreen() {
               multiline
               style={[styles.input, styles.multiline]}
             />
+            {catalogType === 'profession' ? (
+              <View style={styles.catalogImageEditor}>
+                <Text style={styles.settingLabel}>Category photo</Text>
+                {pickedCatalogImage ? (
+                  <Image source={{ uri: pickedCatalogImage.uri }} style={styles.catalogImagePreview} />
+                ) : catalogImagePath ? (
+                  <Image source={{ uri: supabase.storage.from('admin-public-media').getPublicUrl(catalogImagePath).data.publicUrl }} style={styles.catalogImagePreview} />
+                ) : (
+                  <Text style={styles.muted}>Use a real work photo. You can replace it later.</Text>
+                )}
+                <Pressable style={styles.secondaryButton} onPress={() => void chooseCatalogImage()}>
+                  <Text style={styles.secondaryButtonText}>{pickedCatalogImage ? 'Choose a different photo' : 'Upload category photo'}</Text>
+                </Pressable>
+                {catalogImageProgress > 0 ? <Text style={styles.muted}>Uploading image: {catalogImageProgress}%</Text> : null}
+              </View>
+            ) : null}
             {catalogType !== 'category' ? (
               <>
                 <Text style={styles.settingLabel}>{copy.chooseParent}</Text>
@@ -1913,6 +1971,9 @@ const styles = StyleSheet.create({
   },
   rowCopy: { flex: 1, gap: 3 },
   rowTitle: { color: '#1C2A22', fontSize: 15, fontWeight: '700' },
+  catalogImageThumb: { width: 72, height: 54, borderRadius: 9, marginBottom: 8, backgroundColor: '#EAF2EC' },
+  catalogImageEditor: { marginTop: 12, marginBottom: 8, gap: 8 },
+  catalogImagePreview: { width: '100%', height: 150, borderRadius: 12, backgroundColor: '#EAF2EC' },
   muted: { color: '#738078', fontSize: 13, lineHeight: 18 },
   bodyText: { color: '#35433B', fontSize: 14, lineHeight: 20 },
   reasonText: { color: '#9A4E13', fontSize: 13 },
