@@ -615,6 +615,8 @@ export function HomepageScreen({ language, t, notify }: LocalizedProps) {
   const [descriptionEn, setDescriptionEn] = useState('');
   const [descriptionFr, setDescriptionFr] = useState('');
   const [cardImageId, setCardImageId] = useState('');
+  const [cardFile, setCardFile] = useState<File | null>(null);
+  const [cardPreviewUrl, setCardPreviewUrl] = useState('');
   const [visible, setVisible] = useState(true);
   const [sortOrder, setSortOrder] = useState(0);
   const [sectionTitleEn, setSectionTitleEn] = useState('');
@@ -667,6 +669,9 @@ export function HomepageScreen({ language, t, notify }: LocalizedProps) {
     setDescriptionEn(value(card, 'description_en'));
     setDescriptionFr(value(card, 'description_fr'));
     setCardImageId(value(card, 'image_asset_id'));
+    if (cardPreviewUrl) URL.revokeObjectURL(cardPreviewUrl);
+    setCardPreviewUrl('');
+    setCardFile(null);
     setVisible(card.is_visible === true);
     setSortOrder(numberValue(card, 'sort_order'));
   }
@@ -692,22 +697,61 @@ export function HomepageScreen({ language, t, notify }: LocalizedProps) {
     setBannerSortOrder(numberValue(banner ?? {}, 'sort_order'));
   }
 
+  function chooseCardImage(file: File | null) {
+    if (cardPreviewUrl) URL.revokeObjectURL(cardPreviewUrl);
+    setCardFile(file);
+    setCardPreviewUrl(file ? URL.createObjectURL(file) : '');
+  }
+
   async function saveCard(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedCard) return;
     setSaving(true);
     try {
+      let nextImageId = cardImageId || null;
+      if (cardFile) {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(cardFile.type) || cardFile.size > 10 * 1024 * 1024) {
+          throw new Error(language === 'fr'
+            ? 'Choisissez une image JPEG, PNG ou WebP de 10 Mo maximum.'
+            : 'Choose a JPEG, PNG or WebP image up to 10 MB.');
+        }
+        const extension = cardFile.type === 'image/jpeg' ? 'jpg' : cardFile.type === 'image/png' ? 'png' : 'webp';
+        const path = `assets/${crypto.randomUUID()}.${extension}`;
+        const storage = requireSupabase().storage.from('admin-public-media');
+        const { error: uploadError } = await storage.upload(path, cardFile, {
+          cacheControl: '3600', contentType: cardFile.type, upsert: false,
+        });
+        if (uploadError) throw new Error(uploadError.message);
+        try {
+          nextImageId = await rpc<string>('admin_register_media_asset', {
+            p_storage_path: path,
+            p_title: titleEn.trim(),
+            p_alt_text_en: titleEn.trim(),
+            p_alt_text_fr: titleFr.trim(),
+            p_mime_type: cardFile.type,
+            p_byte_size: cardFile.size,
+          });
+        } catch (registrationError) {
+          const { error: cleanupError } = await storage.remove([path]);
+          const cleanupNote = cleanupError ? ` Uploaded file cleanup failed: ${cleanupError.message}` : '';
+          throw new Error(`${errorText(registrationError, t('error'))}${cleanupNote}`);
+        }
+      }
       await rpc<void>('admin_save_homepage_card', {
         p_card_key: value(selectedCard, 'card_key'),
         p_title_en: titleEn,
         p_title_fr: titleFr,
         p_description_en: descriptionEn,
         p_description_fr: descriptionFr,
-        p_image_asset_id: cardImageId || null,
+        p_image_asset_id: nextImageId,
         p_is_visible: visible,
         p_sort_order: sortOrder,
       });
       notify('success', t('saved'));
+      if (cardPreviewUrl) URL.revokeObjectURL(cardPreviewUrl);
+      setCardPreviewUrl('');
+      setCardFile(null);
+      setCardImageId(nextImageId ?? '');
       await loadHomepage();
     } catch (error) {
       notify('error', errorText(error, t('error')));
@@ -784,9 +828,14 @@ export function HomepageScreen({ language, t, notify }: LocalizedProps) {
     }
   }
 
+  const selectedCardMedia = media.find((item) => value(item, 'id') === cardImageId);
+  const selectedCardImageUrl = cardPreviewUrl || (selectedCardMedia
+    ? requireSupabase().storage.from('admin-public-media').getPublicUrl(value(selectedCardMedia, 'storage_path')).data.publicUrl
+    : '');
+
   return (
     <div className="screen-stack">
-      <Panel title={t('homepage')} description="Manage bilingual home cards, sections and featured profiles.">
+      <Panel title={t('homepage')} description={language === 'fr' ? 'Gérez les cartes bilingues, les images, les sections et les profils mis en avant.' : 'Manage bilingual home cards, upload and preview images, sections and featured profiles.'}>
         {loading ? <LoadingLine label={t('loading')} /> : (
           <DataTable
             rows={cards}
@@ -809,12 +858,23 @@ export function HomepageScreen({ language, t, notify }: LocalizedProps) {
             <label className="span-two">{t('descriptionEnglish')}<textarea value={descriptionEn} onChange={(event) => setDescriptionEn(event.target.value)} required /></label>
             <label className="span-two">{t('descriptionFrench')}<textarea value={descriptionFr} onChange={(event) => setDescriptionFr(event.target.value)} required /></label>
             <label>
-              {t('image')}
-              <select value={cardImageId} onChange={(event) => setCardImageId(event.target.value)}>
-                <option value="">Use the mobile app’s default image</option>
+              {language === 'fr' ? 'Choisir une image existante' : 'Choose an existing image'}
+              <select value={cardImageId} onChange={(event) => { chooseCardImage(null); setCardImageId(event.target.value); }}>
+                <option value="">{language === 'fr' ? 'Image par défaut de l’application' : 'Use the mobile app’s default image'}</option>
                 {media.map((item) => <option value={value(item, 'id')} key={value(item, 'id')}>{value(item, 'title')}</option>)}
               </select>
             </label>
+            <label>
+              {language === 'fr' ? 'Téléverser une nouvelle image' : 'Upload a new image'}
+              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => chooseCardImage(event.target.files?.[0] ?? null)} />
+              <small>{language === 'fr' ? 'JPEG, PNG ou WebP · 10 Mo maximum. L’image sera enregistrée et publiée avec cette carte.' : 'JPEG, PNG or WebP · up to 10 MB. The image will be saved and published with this card.'}</small>
+            </label>
+            {selectedCardImageUrl ? (
+              <div className="span-two">
+                <p className="eyebrow">{language === 'fr' ? 'Aperçu de l’image' : 'Image preview'}</p>
+                <img src={selectedCardImageUrl} alt={language === 'fr' ? titleFr : titleEn} style={{ display: 'block', width: '100%', maxWidth: 520, maxHeight: 220, objectFit: 'cover', borderRadius: 12 }} />
+              </div>
+            ) : null}
             <label>{t('priority')}<input type="number" min="0" max="100000" value={sortOrder} onChange={(event) => setSortOrder(Number(event.target.value))} /></label>
             <label className="checkbox-label"><input type="checkbox" checked={visible} onChange={(event) => setVisible(event.target.checked)} />{t('active')}</label>
             <div className="button-row span-two">
