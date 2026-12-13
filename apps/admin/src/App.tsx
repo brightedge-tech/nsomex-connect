@@ -11,7 +11,8 @@ import {
   HomepageScreen,
   ListingsScreen,
   MediaScreen,
-  OverviewScreen,\n  ProfessionalVerificationScreen,
+  OverviewScreen,
+  ProfessionalVerificationScreen,
   PromotionsScreen,
   ReportsScreen,
   RolesScreen,
@@ -25,7 +26,8 @@ type AdminContext = {
 
 type PageKey =
   | 'overview'
-  | 'verification'\n  | 'listings'
+  | 'verification'
+  | 'listings'
   | 'catalog'
   | 'homepage'
   | 'media'
@@ -257,7 +259,8 @@ export default function App() {
         {notice && <p className={`toast ${notice.kind}`}>{notice.text}</p>}
         <main className="page-content">
           {activePage === 'overview' && <OverviewScreen t={t} notify={showNotice} />}
-          {activePage === 'verification' && <ProfessionalVerificationScreen t={t} notify={showNotice} />}\n          {activePage === 'listings' && (
+          {activePage === 'verification' && <ProfessionalVerificationScreen t={t} notify={showNotice} />}
+          {activePage === 'listings' && (
             <ListingsScreen
               language={language}
               t={t}
