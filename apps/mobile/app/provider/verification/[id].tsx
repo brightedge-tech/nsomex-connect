@@ -551,7 +551,7 @@ export default function ProviderVerificationScreen() {
           ) : (
             <>
               <TextInput
-                style={styles.documentInput}
+                style={styles.otpInput}
                 value={otpCode}
                 onChangeText={value => setOtpCode(value.replace(/\\D/g, '').slice(0, 6))}
                 keyboardType="number-pad"
@@ -867,6 +867,7 @@ const styles = StyleSheet.create({
   },
   savedDocumentTitle: { color: '#263B2D', fontWeight: '700' },
   savedDocumentName: { color: '#66736A', fontSize: 13, marginTop: 4 },
+  otpInput: { backgroundColor: '#FFFFFF', borderColor: '#DDE6DE', borderWidth: 1, borderRadius: 11, padding: 14, fontSize: 18, letterSpacing: 5, marginTop: 12 },
   label: {
     color: '#263B2D',
     fontWeight: '700',
