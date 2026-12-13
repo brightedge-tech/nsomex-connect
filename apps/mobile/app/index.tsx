@@ -80,8 +80,6 @@ type HomepageContent = {
   }[];
 };
 
-const SECTION_ORDER: SectionKey[] = ['restaurants', 'transport', 'services', 'businesses'];
-
 const SECTION_PATHS: Record<SectionKey, string> = {
   services: '/services',
   businesses: '/businesses',
@@ -975,6 +973,17 @@ export default function MarketplaceDashboardScreen() {
           </View>
         </View>
 
+        <Pressable
+          style={styles.createAccountCta}
+          onPress={() => openRoute('/join')}
+          accessibilityRole="button"
+          accessibilityLabel={language === 'fr' ? 'Créer votre compte' : 'Create your account'}
+        >
+          <Text style={styles.createAccountCtaText}>
+            {language === 'fr' ? 'Créer votre compte  →' : 'Create Your Account  →'}
+          </Text>
+        </Pressable>
+
         <View style={styles.joinSection}>
           <Text style={styles.joinSectionTitle}>
             {language === 'fr' ? 'Rejoignez NSOMEX Connect' : 'Join NSOMEX Connect'}
@@ -1125,7 +1134,7 @@ export default function MarketplaceDashboardScreen() {
           </View>
         ) : (
           <>
-            {homepageContent?.banners.map((banner) => {
+            {homepageContent?.banners.filter((banner) => banner.id !== heroBanner?.id).map((banner) => {
               const imageUrl = banner.image_path
                 ? supabase.storage
                     .from('admin-public-media')
@@ -1647,8 +1656,10 @@ const styles = StyleSheet.create({
   serviceImageTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
   serviceImageAction: { color: '#FFFFFF', fontSize: 10, fontWeight: '800', marginTop: 4 },
   categoryIntro: { color: '#66736A', fontSize: 12, lineHeight: 18, marginTop: -5, marginBottom: 10 },
+  createAccountCta: { minHeight: 54, marginTop: 20, borderRadius: 28, backgroundColor: '#FFC52E', alignItems: 'center', justifyContent: 'center', shadowColor: '#0A3970', shadowOpacity: 0.15, shadowRadius: 8, elevation: 3 },
+  createAccountCtaText: { color: '#082B59', fontSize: 16, fontWeight: '900' },
   joinSection: {
-    marginTop: 20,
+    marginTop: 12,
     padding: 14,
     borderRadius: 18,
     backgroundColor: '#0756A7',
