@@ -173,8 +173,7 @@ export default function ProviderVerificationScreen() {
 
         setApplication(applicationData);
         setCanConfigureStorefront(
-          !configuredProvider &&
-            ['pending', 'approved'].includes(applicationData.verification_status),
+          !configuredProvider && applicationData.verification_status === 'approved',
         );
         setProviderNotification(notificationData);
         setSavedDocuments(
