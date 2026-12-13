@@ -778,30 +778,9 @@ export default function MarketplaceDashboardScreen() {
   }
 
   const searchActive = searchQuery.trim().length >= 2;
-  const domainCards = SECTION_ORDER.map((section, index) => {
-    const configured = homepageContent?.domain_cards.find((card) => card.card_key === section);
-    return configured ?? {
-      card_key: section,
-      title:
-        section === 'services'
-          ? copy.services
-          : section === 'businesses'
-            ? copy.businesses
-            : section === 'restaurants'
-              ? copy.restaurants
-              : copy.transport,
-      description:
-        section === 'services'
-          ? copy.servicesSubtitle
-          : section === 'businesses'
-            ? copy.businessesSubtitle
-            : section === 'restaurants'
-              ? copy.restaurantsSubtitle
-              : copy.transportSubtitle,
-      image_path: null,
-      sort_order: index,
-    };
-  });
+  const domainCards = (homepageContent?.domain_cards ?? [])
+    .filter((card) => Object.prototype.hasOwnProperty.call(SECTION_PATHS, card.card_key))
+    .sort((a, b) => a.sort_order - b.sort_order);
   const homepageSectionTitle = (sectionKey: string, fallback: string) =>
     homepageContent?.sections.find((section) => section.section_key === sectionKey)?.title ??
     fallback;
@@ -811,6 +790,10 @@ export default function MarketplaceDashboardScreen() {
   const serviceCategoryCards = popularProfessions.length
     ? popularProfessions
     : SERVICE_CATEGORY_FALLBACK;
+  const heroBanner = homepageContent?.banners[0] ?? null;
+  const heroImageUrl = heroBanner?.image_path
+    ? supabase.storage.from('admin-public-media').getPublicUrl(heroBanner.image_path).data.publicUrl
+    : null;
 
   return (
     <View style={styles.container}>
@@ -845,7 +828,7 @@ export default function MarketplaceDashboardScreen() {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <ImageBackground
-          source={SECTION_IMAGES.businesses}
+          source={heroImageUrl ? { uri: heroImageUrl } : SECTION_IMAGES.businesses}
           style={styles.welcomeHero}
           imageStyle={styles.welcomeHeroImage}
         >
@@ -853,11 +836,54 @@ export default function MarketplaceDashboardScreen() {
             <View style={styles.welcomeHeroCopy}>
               <Text style={styles.welcomeHeroEyebrow}>DISCOVER · CONNECT · GROW</Text>
               <Text style={styles.welcomeTitle}>
-                {welcomeName ? copy.welcome.replace('{name}', welcomeName) : 'Welcome to NSOMEX Connect'}
+                Discover. Connect.{'\n'}<Text style={styles.welcomeTitleGold}>Get Things Done.</Text>
               </Text>
               <Text style={styles.welcomeTagline}>
-                Find trusted local services, talented professionals and businesses.
+                {language === 'fr'
+                  ? 'NSOMEX Connect réunit clients et professionnels, partout dans le monde.'
+                  : 'NSOMEX Connect brings together customers and professionals, anywhere in the world.'}
               </Text>
+              <View style={styles.heroSearchCard}>
+                <TextInput
+                  style={styles.heroSearchInput}
+                  placeholder={copy.searchPlaceholder}
+                  placeholderTextColor="#66758A"
+                  value={searchQuery}
+                  onChangeText={handleSearchChange}
+                  returnKeyType="search"
+                  maxLength={200}
+                  accessibilityLabel={copy.searchTitle}
+                />
+                <Pressable
+                  style={styles.heroSearchButton}
+                  onPress={() => {
+                    if (searchQuery.trim().length >= 2) handleSearchChange(searchQuery.trim());
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.heroSearchButtonText}>
+                    {language === 'fr' ? 'Rechercher' : 'Search'}
+                  </Text>
+                </Pressable>
+              </View>
+              {searchActive ? (
+                <View style={styles.heroSearchResults}>
+                  {searching ? (
+                    <ActivityIndicator color="#1268C4" />
+                  ) : searchResults.length ? (
+                    searchResults.slice(0, 3).map((provider) => (
+                      <ProviderCard
+                        key={provider.provider_id}
+                        provider={provider}
+                        language={language}
+                        onPress={() => openProvider(provider.provider_id)}
+                      />
+                    ))
+                  ) : (
+                    <Text style={styles.heroSearchEmpty}>{copy.searchNoResults}</Text>
+                  )}
+                </View>
+              ) : null}
             </View>
           </View>
         </ImageBackground>
@@ -872,48 +898,6 @@ export default function MarketplaceDashboardScreen() {
           <Text style={styles.countryPickerValue}>{selectedCountry?.name ?? 'Select a country'}  ⌄</Text>
         </Pressable>
 
-        <View style={styles.searchCard}>
-          <TextInput
-            style={styles.searchInput}
-            placeholder={copy.searchPlaceholder}
-            placeholderTextColor="#7A877C"
-            value={searchQuery}
-            onChangeText={handleSearchChange}
-            returnKeyType="search"
-            maxLength={200}
-            accessibilityLabel={copy.searchTitle}
-          />
-          {searchActive ? (
-            <View style={styles.searchResults}>
-              {searching ? (
-                <ActivityIndicator color="#16804A" />
-              ) : searchResults.length ? (
-                searchResults.map((provider) => (
-                  <ProviderCard
-                    key={provider.provider_id}
-                    provider={provider}
-                    language={language}
-                    onPress={() => openProvider(provider.provider_id)}
-                  />
-                ))
-              ) : (
-                <EmptyState title={copy.searchNoResults} hint={copy.searchNoResultsHint} />
-              )}
-              <Pressable
-                style={styles.searchProductsButton}
-                onPress={() =>
-                  router.push({
-                    pathname: '/products',
-                    params: { search: searchQuery.trim(), language },
-                  } as unknown as Href)
-                }
-                accessibilityRole="button"
-              >
-                <Text style={styles.searchProductsText}>{copy.searchProducts} ›</Text>
-              </Pressable>
-            </View>
-          ) : null}
-        </View>
         {homepageContentError ? (
           <View style={styles.errorCard}>
             <Text style={styles.errorText}>{homepageContentError}</Text>
@@ -928,7 +912,8 @@ export default function MarketplaceDashboardScreen() {
           </View>
         ) : null}
 
-        <View style={styles.sectionGrid}>
+        {domainCards.length ? (
+          <View style={styles.sectionGrid}>
           {domainCards.map((card) => {
             const imageUrl = card.image_path
               ? supabase.storage
@@ -944,7 +929,7 @@ export default function MarketplaceDashboardScreen() {
                 accessibilityLabel={card.title}
               >
                 <ImageBackground
-                  source={imageUrl ? { uri: imageUrl } : SECTION_IMAGES[card.card_key]}
+                  source={imageUrl ? { uri: imageUrl } : undefined}
                   style={styles.sectionImage}
                 >
                   <View style={styles.sectionOverlay}>
@@ -957,6 +942,37 @@ export default function MarketplaceDashboardScreen() {
               </Pressable>
             );
           })}
+          </View>
+        ) : (
+          <View style={styles.domainEmptyState}>
+            <Text style={styles.domainEmptyTitle}>
+              {language === 'fr' ? 'Domaines bientôt disponibles' : 'Explore our four domains'}
+            </Text>
+            <Text style={styles.domainEmptyDescription}>
+              {language === 'fr'
+                ? 'Les domaines de la page d’accueil seront affichés dès leur publication par notre équipe.'
+                : 'Our domain cards will appear here as soon as they are published in the homepage manager.'}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.trustSection}>
+          <Text style={styles.trustHeading}>
+            {language === 'fr' ? 'Pourquoi choisir NSOMEX Connect ?' : 'Why Choose NSOMEX Connect?'}
+          </Text>
+          <View style={styles.trustGrid}>
+            {[
+              { icon: '✓', title: language === 'fr' ? 'Professionnels vérifiés' : 'Trusted & Verified Professionals' },
+              { icon: '↯', title: language === 'fr' ? 'Rapide et facile' : 'Fast & Easy Connections' },
+              { icon: '◎', title: language === 'fr' ? 'Local et international' : 'Local & International Services' },
+              { icon: '↗', title: language === 'fr' ? 'Développez votre activité' : 'Grow Your Business Globally' },
+            ].map((item) => (
+              <View key={item.title} style={styles.trustItem}>
+                <Text style={styles.trustIcon}>{item.icon}</Text>
+                <Text style={styles.trustItemText}>{item.title}</Text>
+              </View>
+            ))}
+          </View>
         </View>
 
         <View style={styles.joinSection}>
@@ -1373,7 +1389,7 @@ export default function MarketplaceDashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FBF8' },
+  container: { flex: 1, backgroundColor: '#F1F7FF' },
   countryModalBackdrop: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -1418,7 +1434,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#E5ECE6',
   },
-  brand: { color: '#16804A', fontSize: 16, fontWeight: '900', letterSpacing: 1.2 },
+  brand: { color: '#0755A4', fontSize: 16, fontWeight: '900', letterSpacing: 1.2 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   languageOptions: { flexDirection: 'row', gap: 5 },
   languageOption: {
@@ -1442,11 +1458,11 @@ const styles = StyleSheet.create({
   profileInitial: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
   content: { padding: 16, paddingBottom: 28 },
   welcomeHero: {
-    height: 218,
-    marginBottom: 14,
+    height: 340,
+    marginBottom: 16,
     borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: '#DDF4E7',
+    backgroundColor: '#1268C4',
   },
   welcomeHeroImage: { borderRadius: 20 },
   welcomeHeroOverlay: {
@@ -1455,7 +1471,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 14,
-    backgroundColor: 'rgba(8, 34, 23, 0.24)',
+    backgroundColor: 'rgba(4, 36, 82, 0.48)',
   },
   welcomeHeroCopy: {
     flex: 1,
@@ -1469,8 +1485,15 @@ const styles = StyleSheet.create({
     letterSpacing: 1.4,
     marginBottom: 7,
   },
-  welcomeTitle: { color: '#FFFFFF', fontSize: 27, fontWeight: '900', lineHeight: 33, textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 5 },
-  welcomeTagline: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', lineHeight: 20, marginTop: 8, textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  welcomeTitle: { color: '#FFFFFF', fontSize: 30, fontWeight: '900', lineHeight: 35, textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 5 },
+  welcomeTitleGold: { color: '#FFC52E' },
+  welcomeTagline: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', lineHeight: 20, marginTop: 8, marginBottom: 14, textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  heroSearchCard: { minHeight: 50, flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 28, padding: 5, marginTop: 4, shadowColor: '#001D42', shadowOpacity: 0.18, shadowRadius: 10, elevation: 4 },
+  heroSearchInput: { flex: 1, minWidth: 0, height: 42, paddingHorizontal: 14, color: '#132B49', fontSize: 13 },
+  heroSearchButton: { minHeight: 40, paddingHorizontal: 18, borderRadius: 22, backgroundColor: '#FFC52E', alignItems: 'center', justifyContent: 'center' },
+  heroSearchButtonText: { color: '#09264B', fontSize: 13, fontWeight: '900' },
+  heroSearchResults: { marginTop: 8, maxHeight: 150, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 8 },
+  heroSearchEmpty: { color: '#41546D', fontSize: 12, padding: 8 },
 
   countryPickerButton: {
     minHeight: 52,
@@ -1489,7 +1512,7 @@ const styles = StyleSheet.create({
   searchCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2EAE3',
+    borderColor: '#D7E6F8',
     borderRadius: 16,
     padding: 10,
     marginTop: 16,
@@ -1532,26 +1555,37 @@ const styles = StyleSheet.create({
   },
   homeBannerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
   homeBannerDescription: { color: '#E8F4EB', fontSize: 12, lineHeight: 17, marginTop: 5 },
-  sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18 },
+  sectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18, justifyContent: 'space-between' },
   sectionCard: {
     width: '48%',
     flexBasis: '48%',
     minWidth: 0,
     flexShrink: 1,
-    height: 118,
+    height: 150,
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: '#16804A',
+    backgroundColor: '#1268C4',
+    borderWidth: 1,
+    borderColor: '#D5E6FA',
   },
   sectionImage: { width: '100%', height: '100%' },
   sectionOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(7, 42, 22, 0.32)',
+    backgroundColor: 'rgba(4, 35, 82, 0.34)',
     padding: 12,
     justifyContent: 'flex-end',
   },
   sectionTitleText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
-  sectionSubtitle: { color: '#DDF2E4', fontSize: 11, lineHeight: 15, marginTop: 4 },
+  sectionSubtitle: { color: '#FFFFFF', fontSize: 11, lineHeight: 15, marginTop: 4, fontWeight: '700' },
+  domainEmptyState: { marginTop: 18, padding: 20, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D7E6F8' },
+  domainEmptyTitle: { color: '#0A2E5C', fontSize: 16, fontWeight: '900' },
+  domainEmptyDescription: { color: '#52677F', fontSize: 12, lineHeight: 18, marginTop: 6 },
+  trustSection: { marginTop: 22, padding: 16, borderRadius: 18, backgroundColor: '#E7F1FF' },
+  trustHeading: { color: '#082B59', fontSize: 19, fontWeight: '900', textAlign: 'center', marginBottom: 14 },
+  trustGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
+  trustItem: { width: '47%', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 4 },
+  trustIcon: { color: '#0B69C7', fontSize: 26, fontWeight: '900', marginBottom: 5 },
+  trustItemText: { color: '#123A68', fontSize: 12, fontWeight: '800', textAlign: 'center', lineHeight: 16 },
   professionalJoinCard: {
     marginTop: 16,
     padding: 16,
@@ -1617,12 +1651,12 @@ const styles = StyleSheet.create({
     marginTop: 20,
     padding: 14,
     borderRadius: 18,
-    backgroundColor: '#EFF7F1',
+    backgroundColor: '#0756A7',
     borderWidth: 1,
-    borderColor: '#DCE9DF',
+    borderColor: '#0D6BC6',
   },
-  joinSectionTitle: { color: '#15251A', fontSize: 19, fontWeight: '900' },
-  joinSectionSubtitle: { color: '#66736A', fontSize: 12, lineHeight: 18, marginTop: 4 },
+  joinSectionTitle: { color: '#FFFFFF', fontSize: 21, fontWeight: '900' },
+  joinSectionSubtitle: { color: '#EAF3FF', fontSize: 12, lineHeight: 18, marginTop: 4 },
   roleAccessRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
   roleAccessCard: {
     flex: 1,
@@ -1637,15 +1671,15 @@ const styles = StyleSheet.create({
   roleAccessTitle: { color: '#15251A', fontSize: 15, fontWeight: '900', marginTop: 5 },
   roleAccessDescription: { color: '#66736A', fontSize: 11, lineHeight: 16, marginTop: 5, minHeight: 48 },
   roleAccessPrimary: {
-    minHeight: 46,
+    minHeight: 48,
     marginTop: 10,
-    borderRadius: 9,
-    backgroundColor: '#16804A',
+    borderRadius: 24,
+    backgroundColor: '#FFC52E',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 5,
   },
-  roleAccessPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  roleAccessPrimaryText: { color: '#09264B', fontSize: 13, fontWeight: '900' },
   roleAccessSecondary: {
     minHeight: 36,
     marginTop: 6,
@@ -1755,8 +1789,8 @@ const styles = StyleSheet.create({
     paddingBottom: 18,
   },
   navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 5 },
-  navIcon: { color: '#66736A', fontSize: 21, lineHeight: 24 },
+  navIcon: { color: '#52677F', fontSize: 23, lineHeight: 26, fontWeight: '900' },
   navIconActive: { color: '#16804A' },
-  navLabel: { color: '#66736A', fontSize: 10, fontWeight: '700', marginTop: 1 },
-  navLabelActive: { color: '#16804A' },
+  navLabel: { color: '#52677F', fontSize: 11, fontWeight: '900', marginTop: 2 },
+  navLabelActive: { color: '#0756A7' },
 });
