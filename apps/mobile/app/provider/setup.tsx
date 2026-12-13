@@ -119,7 +119,7 @@ export default function ProviderSetupScreen() {
         .from('provider_applications')
         .select('id, provider_type')
         .eq('user_id', userResult.user.id)
-        .in('verification_status', ['pending', 'approved'])
+        .eq('verification_status', 'approved')
         .order('created_at', { ascending: false })
         .limit(20),
       supabase.from('provider_profiles').select('application_id').not('application_id', 'is', null),

@@ -246,6 +246,14 @@ export default function ProviderStorefrontScreen() {
       setError(storefrontCopy.nameRequired);
       return;
     }
+    if (!logoImage && !logoPath) {
+      setError('Upload a storefront profile picture before continuing.');
+      return;
+    }
+    if (latitude === null || longitude === null) {
+      setError('Confirm your exact storefront or service location on the map before saving.');
+      return;
+    }
     if (publicationStatus === 'published' && !categoryId) {
       setError(storefrontCopy.categoryRequired);
       return;

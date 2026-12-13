@@ -12,6 +12,7 @@ import {
   ListingsScreen,
   MediaScreen,
   OverviewScreen,
+  ProfessionalVerificationScreen,
   PromotionsScreen,
   ReportsScreen,
   RolesScreen,
@@ -25,6 +26,7 @@ type AdminContext = {
 
 type PageKey =
   | 'overview'
+  | 'verification'
   | 'listings'
   | 'catalog'
   | 'homepage'
@@ -45,6 +47,7 @@ type NavItem = {
 
 const navigation: NavItem[] = [
   { key: 'overview', label: 'overview', permissions: ['dashboard:view'] },
+  { key: 'verification', label: 'verification', permissions: ['professionals:manage', 'businesses:manage', 'restaurants:manage', 'transport:manage'] },
   {
     key: 'listings',
     label: 'listings',
@@ -256,6 +259,7 @@ export default function App() {
         {notice && <p className={`toast ${notice.kind}`}>{notice.text}</p>}
         <main className="page-content">
           {activePage === 'overview' && <OverviewScreen t={t} notify={showNotice} />}
+          {activePage === 'verification' && <ProfessionalVerificationScreen t={t} notify={showNotice} />}
           {activePage === 'listings' && (
             <ListingsScreen
               language={language}

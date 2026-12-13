@@ -163,6 +163,8 @@ export default function AccountScreen() {
   const [year, setYear] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false);
   const [providerType, setProviderType] = useState<
     'individual' | 'restaurant' | 'business' | 'transportation'
   >('individual');
@@ -873,24 +875,30 @@ export default function AccountScreen() {
                   placeholder={copy.account.password}
                   value={password}
                   onChangeText={setPassword}
-                  secureTextEntry
+                  secureTextEntry={!passwordVisible}
                   autoCapitalize="none"
                   autoCorrect={false}
                   autoComplete="new-password"
                   textContentType="newPassword"
                 />
+                <Pressable onPress={() => setPasswordVisible(value => !value)} accessibilityRole="button">
+                  <Text style={styles.helper}>{passwordVisible ? 'Hide password' : 'Show password'}</Text>
+                </Pressable>
                 <Text style={styles.fieldLabel}>Confirm password</Text>
                 <TextInput
                   style={styles.input}
                   placeholder="Enter your password again"
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
-                  secureTextEntry
+                  secureTextEntry={!confirmPasswordVisible}
                   autoCapitalize="none"
                   autoCorrect={false}
                   autoComplete="new-password"
                   textContentType="newPassword"
                 />
+                <Pressable onPress={() => setConfirmPasswordVisible(value => !value)} accessibilityRole="button">
+                  <Text style={styles.helper}>{confirmPasswordVisible ? 'Hide password' : 'Show password'}</Text>
+                </Pressable>
                 <Text style={styles.helper}>
                   By creating an account, you confirm that you are at least 18 years old.
                 </Text>

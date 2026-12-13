@@ -19,6 +19,7 @@ type Application = {
   provider_type: ProviderType;
   verification_status: string;
   review_reason: string | null;
+  phone: string;
 };
 
 type SavedDocument = {
@@ -83,6 +84,11 @@ export default function ProviderVerificationScreen() {
   const copy = getTranslations(language).providerVerification;
   const [application, setApplication] = useState<Application | null>(null);
   const [canConfigureStorefront, setCanConfigureStorefront] = useState(false);
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [savedDocuments, setSavedDocuments] = useState<SavedDocument[]>([]);
   const [providerNotification, setProviderNotification] = useState<ProviderNotification | null>(
     null,
@@ -122,7 +128,7 @@ export default function ProviderVerificationScreen() {
 
         const { data: applicationData, error: applicationError } = await supabase
           .from('provider_applications')
-          .select('id, user_id, provider_type, verification_status, review_reason')
+          .select('id, user_id, provider_type, verification_status, review_reason, phone')
           .eq('id', applicationId)
           .eq('user_id', user.id)
           .maybeSingle();
@@ -173,8 +179,7 @@ export default function ProviderVerificationScreen() {
 
         setApplication(applicationData);
         setCanConfigureStorefront(
-          !configuredProvider &&
-            ['pending', 'approved'].includes(applicationData.verification_status),
+          !configuredProvider && applicationData.verification_status === 'approved',
         );
         setProviderNotification(notificationData);
         setSavedDocuments(
@@ -231,6 +236,48 @@ export default function ProviderVerificationScreen() {
         : application?.verification_status === 'requires_documents'
           ? copy.moreDocuments
           : copy.pending;
+
+
+  async function sendPhoneCode() {
+    if (!application || sendingOtp || application.verification_status !== 'approved') return;
+    const phone = application.phone.trim();
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+      setErrorMessage('The registered phone number must include its international country code (E.164 format). Please contact support to correct it.');
+      return;
+    }
+    setSendingOtp(true);
+    setErrorMessage('');
+    setNotice('');
+    try {
+      const { error } = await supabase.auth.updateUser({ phone });
+      if (error) throw error;
+      setOtpSent(true);
+      setNotice('A verification code has been sent to your registered phone number.');
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error, 'Could not send the verification code. Check that SMS phone authentication is enabled for this Supabase project.'));
+    } finally { setSendingOtp(false); }
+  }
+
+  async function verifyPhoneCode() {
+    if (!application || verifyingOtp || !/^\d{6}$/.test(otpCode.trim())) {
+      setErrorMessage('Enter the six-digit verification code.');
+      return;
+    }
+    setVerifyingOtp(true);
+    setErrorMessage('');
+    try {
+      const { error } = await supabase.auth.verifyOtp({
+        phone: application.phone.trim(),
+        token: otpCode.trim(),
+        type: 'phone_change',
+      });
+      if (error) throw error;
+      setPhoneVerified(true);
+      setNotice('Phone number verified. You can now continue to your storefront setup.');
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error, 'The code is invalid or expired. Request a new code and try again.'));
+    } finally { setVerifyingOtp(false); }
+  }
 
   async function chooseDocuments() {
     if (!application || selecting || uploading) return;
@@ -494,17 +541,41 @@ export default function ProviderVerificationScreen() {
       ) : null}
 
       {canConfigureStorefront ? (
-        <Pressable
-          style={styles.primaryButton}
-          onPress={() =>
-            router.push({
-              pathname: '/provider/setup',
-              params: { applicationId },
-            } as Href)
-          }
-        >
-          <Text style={styles.buttonText}>{copy.setUpStorefront}</Text>
-        </Pressable>
+        <View style={styles.reviewCard}>
+          <Text style={styles.reviewTitle}>Identity approved — verify your phone</Text>
+          <Text style={styles.reviewReason}>We will send a one-time code to {application.phone}. Enter the code to unlock storefront setup.</Text>
+          {!otpSent ? (
+            <Pressable style={styles.primaryButton} onPress={() => void sendPhoneCode()} disabled={sendingOtp}>
+              <Text style={styles.buttonText}>{sendingOtp ? 'Sending code…' : 'Send verification code'}</Text>
+            </Pressable>
+          ) : (
+            <>
+              <TextInput
+                style={styles.otpInput}
+                value={otpCode}
+                onChangeText={value => setOtpCode(value.replace(/\D/g, '').slice(0, 6))}
+                keyboardType="number-pad"
+                maxLength={6}
+                placeholder="Enter 6-digit code"
+                accessibilityLabel="Phone verification code"
+              />
+              <Pressable style={styles.primaryButton} onPress={() => void verifyPhoneCode()} disabled={verifyingOtp}>
+                <Text style={styles.buttonText}>{verifyingOtp ? 'Verifying…' : 'Verify code'}</Text>
+              </Pressable>
+              <Pressable onPress={() => void sendPhoneCode()} disabled={sendingOtp}>
+                <Text style={styles.helper}>Resend code</Text>
+              </Pressable>
+            </>
+          )}
+          {phoneVerified ? (
+            <Pressable
+              style={styles.primaryButton}
+              onPress={() => router.push({ pathname: '/provider/setup', params: { applicationId } } as Href)}
+            >
+              <Text style={styles.buttonText}>{copy.setUpStorefront}</Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
 
       <Text style={styles.heading}>{copy.requiredDocuments}</Text>
@@ -796,6 +867,7 @@ const styles = StyleSheet.create({
   },
   savedDocumentTitle: { color: '#263B2D', fontWeight: '700' },
   savedDocumentName: { color: '#66736A', fontSize: 13, marginTop: 4 },
+  otpInput: { backgroundColor: '#FFFFFF', borderColor: '#DDE6DE', borderWidth: 1, borderRadius: 11, padding: 14, fontSize: 18, letterSpacing: 5, marginTop: 12 },
   label: {
     color: '#263B2D',
     fontWeight: '700',
