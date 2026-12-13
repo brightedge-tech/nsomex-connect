@@ -24,6 +24,7 @@ export default function ProviderRegistration() {
   const [profession, setProfession] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [identityDocument, setIdentityDocument] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [identityDocumentType, setIdentityDocumentType] = useState<'national_id' | 'passport'>('national_id');
 
   useEffect(() => {
     let active = true;
@@ -187,7 +188,7 @@ export default function ProviderRegistration() {
         contentType: identityDocument.mimeType ?? 'application/octet-stream', upsert: false,
       });
       if (storageError) throw storageError;
-      const documentType = /passport/i.test(identityDocument.name) ? 'passport' : 'national_id';
+      const documentType = identityDocumentType;
       const { error: documentError } = await supabase.from('provider_application_documents').insert({
         application_id: application.id,
         user_id: user.id,
@@ -320,7 +321,14 @@ export default function ProviderRegistration() {
         onChangeText={setLocation}
       />
 
-      <Text style={styles.label}>National ID card or passport * (PDF, JPEG or PNG; max 20 MB)</Text>
+      <Text style={styles.label}>Identity document type *</Text>
+      <Pressable style={styles.option} onPress={() => setIdentityDocumentType('national_id')} disabled={submitting}>
+        <Text style={styles.optionTitle}>{identityDocumentType === 'national_id' ? '✓ National ID card' : 'National ID card'}</Text>
+      </Pressable>
+      <Pressable style={styles.option} onPress={() => setIdentityDocumentType('passport')} disabled={submitting}>
+        <Text style={styles.optionTitle}>{identityDocumentType === 'passport' ? '✓ Passport' : 'Passport'}</Text>
+      </Pressable>
+      <Text style={styles.label}>Upload selected document * (PDF, JPEG or PNG; max 20 MB)</Text>
       <Pressable style={styles.option} onPress={() => void chooseIdentityDocument()} disabled={submitting}>
         <Text style={styles.optionTitle}>{identityDocument ? identityDocument.name : 'Upload identity document'}</Text>
         <Text style={styles.description}>{identityDocument ? 'Document selected. It will be securely attached to your application.' : 'Required before your application can be submitted.'}</Text>
