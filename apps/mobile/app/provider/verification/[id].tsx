@@ -241,7 +241,7 @@ export default function ProviderVerificationScreen() {
   async function sendPhoneCode() {
     if (!application || sendingOtp || application.verification_status !== 'approved') return;
     const phone = application.phone.trim();
-    if (!/^\\+[1-9]\\d{7,14}$/.test(phone)) {
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
       setErrorMessage('The registered phone number must include its international country code (E.164 format). Please contact support to correct it.');
       return;
     }
@@ -259,7 +259,7 @@ export default function ProviderVerificationScreen() {
   }
 
   async function verifyPhoneCode() {
-    if (!application || verifyingOtp || !/^\\d{6}$/.test(otpCode.trim())) {
+    if (!application || verifyingOtp || !/^\d{6}$/.test(otpCode.trim())) {
       setErrorMessage('Enter the six-digit verification code.');
       return;
     }
@@ -553,7 +553,7 @@ export default function ProviderVerificationScreen() {
               <TextInput
                 style={styles.otpInput}
                 value={otpCode}
-                onChangeText={value => setOtpCode(value.replace(/\\D/g, '').slice(0, 6))}
+                onChangeText={value => setOtpCode(value.replace(/\D/g, '').slice(0, 6))}
                 keyboardType="number-pad"
                 maxLength={6}
                 placeholder="Enter 6-digit code"
