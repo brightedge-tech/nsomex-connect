@@ -9,6 +9,15 @@ AS $$
 DECLARE
   v_application_status text;
 BEGIN
+  -- The setup RPC creates the initial storefront before the provider uploads
+  -- the required profile image and confirms the map pin. Keep it as a draft.
+  IF TG_OP = 'INSERT'
+     AND NEW.publication_status = 'published'
+     AND (NEW.logo_path IS NULL OR NEW.latitude IS NULL OR NEW.longitude IS NULL) THEN
+    NEW.publication_status := 'draft';
+    RETURN NEW;
+  END IF;
+
   IF NEW.publication_status = 'published' THEN
     SELECT application.verification_status
       INTO v_application_status
