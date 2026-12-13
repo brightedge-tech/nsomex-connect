@@ -1671,3 +1671,115 @@ export function AuditScreen({ t }: Pick<ScreenProps, 't'>) {
     </Panel>
   );
 }
+
+
+type VerificationApplication = AdminRow & {
+  id: string; user_id: string; provider_type: string; contact_name: string;
+  business_name: string | null; phone: string; service_location: string;
+  profession: string; verification_status: string; review_reason: string | null;
+  created_at: string;
+};
+type VerificationDocument = {
+  id: string; storage_path: string; document_name: string; mime_type: string;
+  document_type: string; created_at: string;
+};
+
+export function ProfessionalVerificationScreen({ t, notify }: ScreenProps) {
+  const [status, setStatus] = useState('pending');
+  const [rows, setRows] = useState<VerificationApplication[]>([]);
+  const [documents, setDocuments] = useState<Record<string, VerificationDocument[]>>({});
+  const [reason, setReason] = useState('');
+  const [selected, setSelected] = useState<VerificationApplication | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [opening, setOpening] = useState('');
+  async function load() {
+    setLoading(true);
+    try {
+      const data = await rpc<VerificationApplication[]>('admin_list_provider_applications', {
+        p_status: status === 'all' ? null : status,
+        p_before_created_at: null,
+        p_before_id: null,
+        p_page_size: 50,
+      });
+      setRows(data ?? []);
+    } catch (error) {
+      notify('error', errorText(error, t('error')));
+    } finally { setLoading(false); }
+  }
+  useEffect(() => { void load(); }, [status]);
+  async function viewDocuments(row: VerificationApplication) {
+    setSelected(row);
+    setReason(row.review_reason ?? '');
+    if (documents[row.id]) return;
+    try {
+      const { data, error } = await requireSupabase().from('provider_application_documents')
+        .select('id,storage_path,document_name,mime_type,document_type,created_at')
+        .eq('application_id', row.id).order('created_at');
+      if (error) throw error;
+      setDocuments(current => ({ ...current, [row.id]: (data ?? []) as VerificationDocument[] }));
+    } catch (error) { notify('error', errorText(error, t('error'))); }
+  }
+  async function openDocument(doc: VerificationDocument) {
+    setOpening(doc.id);
+    try {
+      const { data, error } = await requireSupabase().storage.from('provider-documents')
+        .createSignedUrl(doc.storage_path, 60);
+      if (error) throw error;
+      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+    } catch (error) { notify('error', errorText(error, t('error'))); }
+    finally { setOpening(''); }
+  }
+  async function review(action: 'approve' | 'reject' | 'request_documents') {
+    if (!selected || saving) return;
+    if (action !== 'approve' && !reason.trim()) {
+      notify('error', 'Enter a reason before requesting documents or rejecting this application.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await rpc('admin_review_provider_application', {
+        p_application_id: selected.id, p_action: action, p_reason: reason.trim() || null,
+      });
+      notify('success', action === 'approve' ? 'Professional identity approved. The provider can continue to phone verification.' : 'Application review saved and the applicant was notified.');
+      setSelected(null);
+      await load();
+    } catch (error) { notify('error', errorText(error, t('error'))); }
+    finally { setSaving(false); }
+  }
+  return <div className="screen-stack">
+    <Panel title="Professional identity verification" description="Review identity and business documents submitted during registration. Approval unlocks onboarding; it does not publish a storefront.">
+      <div className="filter-row">
+        <label>Status<select value={status} onChange={e => setStatus(e.target.value)}>
+          {['pending','requires_documents','approved','rejected','all'].map(s => <option key={s} value={s}>{s.replaceAll('_',' ')}</option>)}
+        </select></label>
+        <button className="button secondary align-end" onClick={() => void load()}>{t('refresh')}</button>
+      </div>
+      {loading ? <LoadingLine label={t('loading')} /> : <DataTable rows={rows} empty={t('noResults')} onSelect={viewDocuments} columns={[
+        {key:'contact_name',label:'Applicant'},
+        {key:'business_name',label:'Business',render:r=>value(r,'business_name','—')},
+        {key:'provider_type',label:'Account type'},
+        {key:'phone',label:'Phone'},
+        {key:'service_location',label:'Location'},
+        {key:'verification_status',label:'Status',render:r=><StatusPill status={value(r,'verification_status')}/>},
+        {key:'created_at',label:'Submitted',render:r=>new Date(value(r,'created_at')).toLocaleString()},
+      ]}/>}
+    </Panel>
+    {selected && <Panel title={`Application: ${selected.contact_name}`} description={`${selected.profession || 'Professional'} · ${selected.phone} · ${selected.service_location}`}>
+      <p className="muted">Application ID: {selected.id}</p>
+      <p>Submitted identity documents</p>
+      {(documents[selected.id] ?? []).map(doc => <div className="button-row" key={doc.id}>
+        <span>{doc.document_type.replaceAll('_',' ')} — {doc.document_name}</span>
+        <button className="button secondary small" disabled={opening===doc.id} onClick={() => void openDocument(doc)}>{opening===doc.id?'Opening…':'View secure document'}</button>
+      </div>)}
+      {documents[selected.id]?.length===0 && <p className="empty-state">No documents were uploaded with this application.</p>}
+      <label>Review reason / applicant instructions<textarea value={reason} onChange={e=>setReason(e.target.value)} maxLength={2000}/></label>
+      <div className="button-row">
+        <button className="button secondary" disabled={saving} onClick={()=>void review('request_documents')}>Request documents</button>
+        <button className="button secondary" disabled={saving} onClick={()=>void review('reject')}>Reject</button>
+        <button className="button primary" disabled={saving} onClick={()=>void review('approve')}>{saving?'Saving…':'Approve identity'}</button>
+        <button className="button secondary" disabled={saving} onClick={()=>setSelected(null)}>{t('close')}</button>
+      </div>
+    </Panel>}
+  </div>;
+}
