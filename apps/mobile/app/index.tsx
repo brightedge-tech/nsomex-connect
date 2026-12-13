@@ -1356,10 +1356,10 @@ export default function MarketplaceDashboardScreen() {
         {(
           [
             { key: 'home', label: copy.home, pathname: '/', active: true },
-            { key: 'bookings', label: copy.bookings, pathname: '/bookings', active: false },
             { key: 'messages', label: copy.messages, pathname: '/messages', active: false },
-            { key: 'account', label: copy.account, pathname: '/customer', active: false },
             { key: 'explore', label: copy.explore, pathname: '/providers', active: false },
+            { key: 'bookings', label: copy.bookings, pathname: '/bookings', active: false },
+            { key: 'account', label: copy.account, pathname: '/customer', active: false },
           ] as const
         ).map((item) => (
           <Pressable
@@ -1454,7 +1454,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     backgroundColor: '#FFFFFF',
   },
-  languageActive: { backgroundColor: '#EAF6EE', borderColor: '#16804A' },
+  languageActive: { backgroundColor: '#EAF3FF', borderColor: '#1268C4' },
   languageText: { color: '#66736A', fontSize: 11, fontWeight: '800' },
   profileButton: {
     width: 38,
@@ -1801,7 +1801,7 @@ const styles = StyleSheet.create({
   },
   navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 5 },
   navIcon: { color: '#52677F', fontSize: 23, lineHeight: 26, fontWeight: '900' },
-  navIconActive: { color: '#16804A' },
+  navIconActive: { color: '#0756A7' },
   navLabel: { color: '#52677F', fontSize: 11, fontWeight: '900', marginTop: 2 },
   navLabelActive: { color: '#0756A7' },
 });
