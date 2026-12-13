@@ -45,6 +45,7 @@ type NavItem = {
 
 const navigation: NavItem[] = [
   { key: 'overview', label: 'overview', permissions: ['dashboard:view'] },
+  { key: 'verification', label: 'verification', permissions: ['professionals:manage', 'businesses:manage', 'restaurants:manage', 'transport:manage'] },
   {
     key: 'listings',
     label: 'listings',
