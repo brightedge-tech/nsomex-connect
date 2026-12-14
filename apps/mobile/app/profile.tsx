@@ -518,6 +518,8 @@ export default function ProfileScreen() {
         first_name: cleanFirstName,
         last_name: cleanLastName,
         display_name: `${cleanFirstName} ${cleanLastName}`,
+        phone: null,
+        bio: null,
       };
       if (
         countryId !== (profile.country_id ?? '') ||
