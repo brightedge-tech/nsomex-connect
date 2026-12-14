@@ -827,7 +827,7 @@ const categoryIds = new Set(
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <ImageBackground
-          source={heroImageUrl ? { uri: heroImageUrl } : HOMEPAGE_HERO_IMAGE}
+          source={HOMEPAGE_HERO_IMAGE}
           style={styles.welcomeHero}
           imageStyle={styles.welcomeHeroImage}
         >
