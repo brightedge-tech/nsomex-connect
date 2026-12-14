@@ -300,7 +300,8 @@ export default function ProviderDashboardScreen() {
         ) : (
           <>
             {provider ? (
-              <View style={styles.welcomeCard}>
+              <>
+                <View style={styles.welcomeCard}>
                 <Text style={styles.welcomeTitle}>
                   {copy.welcome.replace('{name}', provider.name)}
                 </Text>
@@ -350,6 +351,7 @@ export default function ProviderDashboardScreen() {
                   <Text style={styles.verificationButtonText}>Continue verification</Text>
                 </Pressable>
               ) : null}
+              </>
             ) : null}
             {marketplaceAccess?.free_launch_active ? (
               <View style={styles.freeLaunchCard}>
