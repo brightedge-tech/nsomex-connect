@@ -375,8 +375,7 @@ export default function MarketplaceDashboardScreen() {
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).dashboard;
   const [welcomeName, setWelcomeName] = useState<string | null>(null);
-  const [welcomeAvatarUrl, setWelcomeAvatarUrl] = useState<string | null>(null);
-  const [professions, setProfessions] = useState<Profession[]>([]);
+remove avatar state  const [professions, setProfessions] = useState<Profession[]>([]);
   const [popularProfessions, setPopularProfessions] = useState<Profession[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [availableProviders, setAvailableProviders] = useState<Provider[]>([]);
@@ -458,8 +457,7 @@ export default function MarketplaceDashboardScreen() {
           firstName(user?.user_metadata?.first_name) ??
           firstName(user?.user_metadata?.full_name),
       );
-      setWelcomeAvatarUrl(profile?.avatar_url ?? null);
-      const categoryIds = new Set(
+remove avatar setter      const categoryIds = new Set(
         ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
       );
       const activeProfessions = ((professionResult.data ?? []) as Profession[])
@@ -818,7 +816,7 @@ export default function MarketplaceDashboardScreen() {
             style={styles.headerCreateAccount}
             onPress={() => openRoute('/join')}
             accessibilityRole="button"
-            accessibilityLabel={language === 'fr' ? 'Créer un compte' : 'Create account'}
+            accessibilityLabel={welcomeName ? `${welcomeName}, create account` : language === 'fr' ? 'Créer un compte' : 'Create account'}
           >
             <Text style={styles.headerCreateAccountText}>
               {language === 'fr' ? 'Créer un compte' : 'Create Account'}
