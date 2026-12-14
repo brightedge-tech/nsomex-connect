@@ -17,6 +17,7 @@ import { supabase } from '../lib/supabase';
 import ProfileAvatar from '../components/ProfileAvatar';
 import { getTranslations, type Language } from '../lib/translations';
 import { usePersistentLanguage } from '../lib/usePersistentLanguage';
+import { HOMEPAGE_PROFESSIONALS_IMAGE } from '../lib/homepageImages';
 import {
   getSponsoredMarketplaceProviders,
   mergeSponsoredProviders,
@@ -1218,27 +1219,12 @@ export default function MarketplaceDashboardScreen() {
             ) : null}
 
             <View style={styles.joinSection}>
-              <View style={styles.joinPeopleRow}>
-                {[
-                  require('../assets/images/welcome-services.png'),
-                  require('../assets/images/welcome-restaurants.png'),
-                  { uri: SERVICE_IMAGE_BY_SLUG.electrician },
-                  require('../assets/images/welcome-businesses.png'),
-                ].map((source, index) => (
-                  <Image
-                    key={index}
-                    source={source}
-                    style={styles.joinPersonImage}
-                    resizeMode="cover"
-                    accessibilityLabel={
-                      index === 0 ? 'Black woman professional' :
-                      index === 1 ? 'Chef in white uniform' :
-                      index === 2 ? 'Black construction professional' :
-                      'Black male business professional'
-                    }
-                  />
-                ))}
-              </View>
+              <Image
+                source={{ uri: HOMEPAGE_PROFESSIONALS_IMAGE }}
+                style={styles.joinPeopleImage}
+                resizeMode="cover"
+                accessibilityLabel="Four NSOMEX Connect professionals: a Black woman, a chef, a Black construction worker and a Black male business professional"
+              />
               <View style={styles.joinSectionCopy}>
                 <Text style={styles.joinSectionTitle}>
                   {language === 'fr' ? 'Rejoignez NSOMEX Connect aujourd’hui !' : 'Join NSOMEX Connect Today!'}
@@ -1639,13 +1625,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#0D6BC6',
   },
-  joinPeopleRow: {
-    width: '100%',
-    height: 124,
-    flexDirection: 'row',
-    backgroundColor: '#0B63B8',
-  },
-  joinPersonImage: { width: '25%', height: '100%' },
+  joinPeopleImage: { width: '100%', height: 116, backgroundColor: '#0B63B8' },
   joinSectionCopy: { padding: 16 },
   joinSectionButton: {
     minHeight: 44,
