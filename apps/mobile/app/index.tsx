@@ -966,6 +966,34 @@ export default function MarketplaceDashboardScreen() {
           </View>
         )}
 
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.quickCategoryStrip}
+        >
+          {[
+            { icon: '✂', label: 'Health & Beauty', route: '/services' },
+            { icon: '✿', label: 'Massage & Wellness', route: '/services' },
+            { icon: '⚒', label: 'Repairs & Handyman', route: '/services' },
+            { icon: '♨', label: 'Restaurants', route: '/restaurants' },
+            { icon: '🚕', label: 'Transport & Taxi', route: '/transport' },
+            { icon: '▣', label: 'Logistics & Delivery', route: '/transport' },
+            { icon: '🛍', label: 'Shopping', route: '/businesses' },
+            { icon: '＋', label: 'More Services', route: '/services' },
+          ].map((item) => (
+            <Pressable
+              key={item.label}
+              style={styles.quickCategoryItem}
+              onPress={() => openRoute(item.route)}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+            >
+              <Text style={styles.quickCategoryIcon}>{item.icon}</Text>
+              <Text style={styles.quickCategoryLabel}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
         <View style={styles.trustSection}>
           <Text style={styles.trustHeading}>
             {language === 'fr' ? 'Pourquoi choisir NSOMEX Connect ?' : 'Why Choose NSOMEX Connect?'}
@@ -1547,6 +1575,20 @@ const styles = StyleSheet.create({
   domainEmptyState: { marginTop: 18, padding: 20, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D7E6F8' },
   domainEmptyTitle: { color: '#0A2E5C', fontSize: 16, fontWeight: '900' },
   domainEmptyDescription: { color: '#52677F', fontSize: 12, lineHeight: 18, marginTop: 6 },
+  quickCategoryStrip: { gap: 10, paddingTop: 16, paddingBottom: 2 },
+  quickCategoryItem: {
+    width: 92,
+    minHeight: 82,
+    borderRadius: 14,
+    padding: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCE9F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickCategoryIcon: { color: '#0B69C7', fontSize: 24, fontWeight: '900' },
+  quickCategoryLabel: { color: '#123A68', fontSize: 10, fontWeight: '800', textAlign: 'center', marginTop: 5 },
   trustSection: { marginTop: 22, padding: 16, borderRadius: 18, backgroundColor: '#E7F1FF' },
   trustHeading: { color: '#082B59', fontSize: 19, fontWeight: '900', textAlign: 'center', marginBottom: 14 },
   trustGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
