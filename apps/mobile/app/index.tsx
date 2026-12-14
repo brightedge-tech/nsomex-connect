@@ -17,6 +17,7 @@ import { supabase } from '../lib/supabase';
 import ProfileAvatar from '../components/ProfileAvatar';
 import { getTranslations, type Language } from '../lib/translations';
 import { usePersistentLanguage } from '../lib/usePersistentLanguage';
+import { HOMEPAGE_PROFESSIONALS_IMAGE } from '../lib/homepageImages';
 import {
   getSponsoredMarketplaceProviders,
   mergeSponsoredProviders,
@@ -88,14 +89,14 @@ const SECTION_PATHS: Record<SectionKey, string> = {
 };
 
 const SECTION_IMAGES: Record<SectionKey, number | { uri: string }> = {
-  services: {
-    uri: 'https://cdn.prod.website-files.com/663a5c1cc93f6c46570b777e/697298f2824df11083ebcca2_daily-tasks-of-plumbers-coursecareers.jpg',
-  },
-  businesses: {
-    uri: 'https://uploads.acordacidade.com.br/2025/07/Empreendedores-negros-Sepromi--1152x768.webp',
-  },
+  services: require('../assets/images/welcome-services.png'),
+  businesses: require('../assets/images/welcome-businesses.png'),
   restaurants: require('../assets/images/welcome-restaurants.png'),
   transport: require('../assets/images/welcome-transport.png'),
+};
+
+const HOMEPAGE_HERO_IMAGE = {
+  uri: 'https://images.unsplash.com/photo-1601111080496-d9731ba6444f?auto=format&fit=crop&fm=jpg&q=85&w=2200',
 };
 
 const SERVICE_IMAGE_BY_SLUG: Record<string, string> = {
@@ -374,8 +375,7 @@ export default function MarketplaceDashboardScreen() {
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).dashboard;
   const [welcomeName, setWelcomeName] = useState<string | null>(null);
-  const [welcomeAvatarUrl, setWelcomeAvatarUrl] = useState<string | null>(null);
-  const [professions, setProfessions] = useState<Profession[]>([]);
+const [professions, setProfessions] = useState<Profession[]>([]);
   const [popularProfessions, setPopularProfessions] = useState<Profession[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [availableProviders, setAvailableProviders] = useState<Provider[]>([]);
@@ -457,8 +457,7 @@ export default function MarketplaceDashboardScreen() {
           firstName(user?.user_metadata?.first_name) ??
           firstName(user?.user_metadata?.full_name),
       );
-      setWelcomeAvatarUrl(profile?.avatar_url ?? null);
-      const categoryIds = new Set(
+const categoryIds = new Set(
         ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
       );
       const activeProfessions = ((professionResult.data ?? []) as Profession[])
@@ -814,19 +813,21 @@ export default function MarketplaceDashboardScreen() {
             ))}
           </View>
           <Pressable
-            style={styles.profileButton}
-            onPress={() => openRoute('/customer')}
+            style={styles.headerCreateAccount}
+            onPress={() => openRoute('/join')}
             accessibilityRole="button"
-            accessibilityLabel={copy.profile}
+            accessibilityLabel={welcomeName ? `${welcomeName}, create account` : language === 'fr' ? 'Créer un compte' : 'Create account'}
           >
-            <ProfileAvatar uri={welcomeAvatarUrl} name={welcomeName} size={38} />
+            <Text style={styles.headerCreateAccountText}>
+              {language === 'fr' ? 'Créer un compte' : 'Create Account'}
+            </Text>
           </Pressable>
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <ImageBackground
-          source={heroImageUrl ? { uri: heroImageUrl } : SECTION_IMAGES.businesses}
+          source={heroImageUrl ? { uri: heroImageUrl } : HOMEPAGE_HERO_IMAGE}
           style={styles.welcomeHero}
           imageStyle={styles.welcomeHeroImage}
         >
@@ -864,6 +865,15 @@ export default function MarketplaceDashboardScreen() {
                   </Text>
                 </Pressable>
               </View>
+              <Pressable
+                style={styles.heroExploreButton}
+                onPress={() => openRoute('/businesses')}
+                accessibilityRole="button"
+              >
+                <Text style={styles.heroExploreButtonText}>
+                  {language === 'fr' ? 'Explorer les entreprises  →' : 'Explore Businesses  →'}
+                </Text>
+              </Pressable>
               {searchActive ? (
                 <View style={styles.heroSearchResults}>
                   {searching ? (
@@ -927,7 +937,7 @@ export default function MarketplaceDashboardScreen() {
                 accessibilityLabel={card.title}
               >
                 <ImageBackground
-                  source={imageUrl ? { uri: imageUrl } : undefined}
+                  source={imageUrl ? { uri: imageUrl } : SECTION_IMAGES[card.card_key]}
                   style={styles.sectionImage}
                 >
                   <View style={styles.sectionOverlay}>
@@ -954,6 +964,34 @@ export default function MarketplaceDashboardScreen() {
           </View>
         )}
 
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.quickCategoryStrip}
+        >
+          {[
+            { icon: '✂', label: 'Health & Beauty', route: '/services' },
+            { icon: '✿', label: 'Massage & Wellness', route: '/services' },
+            { icon: '⚒', label: 'Repairs & Handyman', route: '/services' },
+            { icon: '♨', label: 'Restaurants', route: '/restaurants' },
+            { icon: '🚕', label: 'Transport & Taxi', route: '/transport' },
+            { icon: '▣', label: 'Logistics & Delivery', route: '/transport' },
+            { icon: '🛍', label: 'Shopping', route: '/businesses' },
+            { icon: '＋', label: 'More Services', route: '/services' },
+          ].map((item) => (
+            <Pressable
+              key={item.label}
+              style={styles.quickCategoryItem}
+              onPress={() => openRoute(item.route)}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+            >
+              <Text style={styles.quickCategoryIcon}>{item.icon}</Text>
+              <Text style={styles.quickCategoryLabel}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
         <View style={styles.trustSection}>
           <Text style={styles.trustHeading}>
             {language === 'fr' ? 'Pourquoi choisir NSOMEX Connect ?' : 'Why Choose NSOMEX Connect?'}
@@ -970,108 +1008,6 @@ export default function MarketplaceDashboardScreen() {
                 <Text style={styles.trustItemText}>{item.title}</Text>
               </View>
             ))}
-          </View>
-        </View>
-
-        <Pressable
-          style={styles.createAccountCta}
-          onPress={() => openRoute('/join')}
-          accessibilityRole="button"
-          accessibilityLabel={language === 'fr' ? 'Créer votre compte' : 'Create your account'}
-        >
-          <Text style={styles.createAccountCtaText}>
-            {language === 'fr' ? 'Créer votre compte  →' : 'Create Your Account  →'}
-          </Text>
-        </Pressable>
-
-        <View style={styles.joinSection}>
-          <Text style={styles.joinSectionTitle}>
-            {language === 'fr' ? 'Rejoignez NSOMEX Connect' : 'Join NSOMEX Connect'}
-          </Text>
-          <Text style={styles.joinSectionSubtitle}>
-            {language === 'fr'
-              ? 'Trouvez des services ou développez votre activité.'
-              : 'Find trusted services or grow your business.'}
-          </Text>
-          <View style={styles.roleAccessRow}>
-            <View style={styles.roleAccessCard}>
-              <Text style={styles.roleAccessIcon}>⌂</Text>
-              <Text style={styles.roleAccessTitle}>
-                {language === 'fr' ? 'Client' : 'Customer'}
-              </Text>
-              <Text style={styles.roleAccessDescription}>
-                {language === 'fr'
-                  ? 'Découvrez et contactez des professionnels.'
-                  : 'Discover and contact trusted professionals.'}
-              </Text>
-              <Pressable
-                style={styles.roleAccessPrimary}
-                onPress={() =>
-                  router.push({
-                    pathname: '/account',
-                    params: { role: 'customer', mode: 'signup', language },
-                  } as unknown as Href)
-                }
-                accessibilityRole="button"
-              >
-                <Text style={styles.roleAccessPrimaryText}>
-                  {language === 'fr' ? 'Créer un compte' : 'Customer Sign Up'}
-                </Text>
-              </Pressable>
-              <Pressable
-                style={styles.roleAccessSecondary}
-                onPress={() =>
-                  router.push({
-                    pathname: '/account',
-                    params: { role: 'customer', mode: 'login', language },
-                  } as unknown as Href)
-                }
-                accessibilityRole="button"
-              >
-                <Text style={styles.roleAccessSecondaryText}>
-                  {language === 'fr' ? 'Se connecter' : 'Customer Sign In'}
-                </Text>
-              </Pressable>
-            </View>
-            <View style={styles.roleAccessCard}>
-              <Text style={styles.roleAccessIcon}>✦</Text>
-              <Text style={styles.roleAccessTitle}>
-                {language === 'fr' ? 'Professionnel' : 'Professional'}
-              </Text>
-              <Text style={styles.roleAccessDescription}>
-                {language === 'fr'
-                  ? 'Présentez vos services et développez votre clientèle.'
-                  : 'Showcase your services and reach more customers.'}
-              </Text>
-              <Pressable
-                style={styles.roleAccessPrimary}
-                onPress={() =>
-                  router.push({
-                    pathname: '/account',
-                    params: { role: 'provider', mode: 'signup', language },
-                  } as unknown as Href)
-                }
-                accessibilityRole="button"
-              >
-                <Text style={styles.roleAccessPrimaryText}>
-                  {language === 'fr' ? 'Inscription' : 'Professional Sign Up'}
-                </Text>
-              </Pressable>
-              <Pressable
-                style={styles.roleAccessSecondary}
-                onPress={() =>
-                  router.push({
-                    pathname: '/account',
-                    params: { role: 'provider', mode: 'login', language },
-                  } as unknown as Href)
-                }
-                accessibilityRole="button"
-              >
-                <Text style={styles.roleAccessSecondaryText}>
-                  {language === 'fr' ? 'Connexion' : 'Professional Sign In'}
-                </Text>
-              </Pressable>
-            </View>
           </View>
         </View>
 
@@ -1308,6 +1244,34 @@ export default function MarketplaceDashboardScreen() {
               </>
             ) : null}
 
+            <View style={styles.joinSection}>
+              <Image
+                source={{ uri: HOMEPAGE_PROFESSIONALS_IMAGE }}
+                style={styles.joinPeopleImage}
+                resizeMode="cover"
+                accessibilityLabel="Four NSOMEX Connect professionals: a Black woman, a chef, a Black construction worker and a Black male business professional"
+              />
+              <View style={styles.joinSectionCopy}>
+                <Text style={styles.joinSectionTitle}>
+                  {language === 'fr' ? 'Rejoignez NSOMEX Connect aujourd’hui !' : 'Join NSOMEX Connect Today!'}
+                </Text>
+                <Text style={styles.joinSectionSubtitle}>
+                  {language === 'fr'
+                    ? 'Faites partie d’une communauté mondiale qui connecte clients, entreprises et professionnels.'
+                    : 'Be part of a global community connecting customers, businesses and professionals.'}
+                </Text>
+                <Pressable
+                  style={styles.joinSectionButton}
+                  onPress={() => openRoute('/join')}
+                  accessibilityRole="button"
+                  accessibilityLabel={language === 'fr' ? 'Créer votre compte' : 'Create your account'}
+                >
+                  <Text style={styles.joinSectionButtonText}>
+                    {language === 'fr' ? 'Créer votre compte  →' : 'Create Your Account  →'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
           </>
         )}
       </ScrollView>
@@ -1445,6 +1409,15 @@ const styles = StyleSheet.create({
   },
   brand: { color: '#0755A4', fontSize: 16, fontWeight: '900', letterSpacing: 1.2 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerCreateAccount: {
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    backgroundColor: '#0756A7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCreateAccountText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
   languageOptions: { flexDirection: 'row', gap: 5 },
   languageOption: {
     borderWidth: 1,
@@ -1501,6 +1474,17 @@ const styles = StyleSheet.create({
   heroSearchInput: { flex: 1, minWidth: 0, height: 42, paddingHorizontal: 14, color: '#132B49', fontSize: 13 },
   heroSearchButton: { minHeight: 40, paddingHorizontal: 18, borderRadius: 22, backgroundColor: '#FFC52E', alignItems: 'center', justifyContent: 'center' },
   heroSearchButtonText: { color: '#09264B', fontSize: 13, fontWeight: '900' },
+  heroExploreButton: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.8)',
+    backgroundColor: 'rgba(5,48,103,0.35)',
+  },
+  heroExploreButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
   heroSearchResults: { marginTop: 8, maxHeight: 150, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 8 },
   heroSearchEmpty: { color: '#41546D', fontSize: 12, padding: 8 },
 
@@ -1589,6 +1573,20 @@ const styles = StyleSheet.create({
   domainEmptyState: { marginTop: 18, padding: 20, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D7E6F8' },
   domainEmptyTitle: { color: '#0A2E5C', fontSize: 16, fontWeight: '900' },
   domainEmptyDescription: { color: '#52677F', fontSize: 12, lineHeight: 18, marginTop: 6 },
+  quickCategoryStrip: { gap: 10, paddingTop: 16, paddingBottom: 2 },
+  quickCategoryItem: {
+    width: 92,
+    minHeight: 82,
+    borderRadius: 14,
+    padding: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCE9F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickCategoryIcon: { color: '#0B69C7', fontSize: 24, fontWeight: '900' },
+  quickCategoryLabel: { color: '#123A68', fontSize: 10, fontWeight: '800', textAlign: 'center', marginTop: 5 },
   trustSection: { marginTop: 22, padding: 16, borderRadius: 18, backgroundColor: '#E7F1FF' },
   trustHeading: { color: '#082B59', fontSize: 19, fontWeight: '900', textAlign: 'center', marginBottom: 14 },
   trustGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
@@ -1659,13 +1657,27 @@ const styles = StyleSheet.create({
   createAccountCta: { minHeight: 54, marginTop: 20, borderRadius: 28, backgroundColor: '#FFC52E', alignItems: 'center', justifyContent: 'center', shadowColor: '#0A3970', shadowOpacity: 0.15, shadowRadius: 8, elevation: 3 },
   createAccountCtaText: { color: '#082B59', fontSize: 16, fontWeight: '900' },
   joinSection: {
-    marginTop: 12,
-    padding: 14,
+    marginTop: 24,
+    marginBottom: 12,
     borderRadius: 18,
+    overflow: 'hidden',
     backgroundColor: '#0756A7',
     borderWidth: 1,
     borderColor: '#0D6BC6',
   },
+  joinPeopleImage: { width: '100%', height: 116, backgroundColor: '#0B63B8' },
+  joinSectionCopy: { padding: 16 },
+  joinSectionButton: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    marginTop: 12,
+    paddingHorizontal: 18,
+    borderRadius: 24,
+    backgroundColor: '#FFC52E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  joinSectionButtonText: { color: '#082B59', fontSize: 13, fontWeight: '900' },
   joinSectionTitle: { color: '#FFFFFF', fontSize: 21, fontWeight: '900' },
   joinSectionSubtitle: { color: '#EAF3FF', fontSize: 12, lineHeight: 18, marginTop: 4 },
   roleAccessRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
