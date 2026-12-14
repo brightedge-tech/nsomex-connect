@@ -375,6 +375,7 @@ export default function MarketplaceDashboardScreen() {
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).dashboard;
   const [welcomeName, setWelcomeName] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
 const [professions, setProfessions] = useState<Profession[]>([]);
   const [popularProfessions, setPopularProfessions] = useState<Profession[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -412,7 +413,7 @@ const [professions, setProfessions] = useState<Profession[]>([]);
           userId
             ? supabase
                 .from('profiles')
-                .select('display_name, first_name, avatar_url')
+                .select('display_name, first_name, avatar_url, role')
                 .eq('user_id', userId)
                 .maybeSingle()
             : Promise.resolve({ data: null, error: null }),
@@ -450,7 +451,9 @@ const [professions, setProfessions] = useState<Profession[]>([]);
         display_name?: string | null;
         first_name?: string | null;
         avatar_url?: string | null;
+        role?: string | null;
       } | null;
+      setIsAdmin(profile?.role === 'admin');
       setWelcomeName(
         firstName(profile?.display_name) ??
           firstName(profile?.first_name) ??
@@ -812,6 +815,18 @@ const categoryIds = new Set(
               </Pressable>
             ))}
           </View>
+          {isAdmin ? (
+            <Pressable
+              style={styles.headerCreateAccount}
+              onPress={() => openRoute('/admin')}
+              accessibilityRole="button"
+              accessibilityLabel={language === 'fr' ? 'Tableau de bord administrateur' : 'Admin Dashboard'}
+            >
+              <Text style={styles.headerCreateAccountText}>
+                {language === 'fr' ? 'Administration' : 'Admin'}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             style={styles.headerCreateAccount}
             onPress={() => openRoute('/join')}
