@@ -826,7 +826,7 @@ export default function MarketplaceDashboardScreen() {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <ImageBackground
-          source={heroImageUrl ? { uri: heroImageUrl } : SECTION_IMAGES.businesses}
+          source={heroImageUrl ? { uri: heroImageUrl } : undefined}
           style={styles.welcomeHero}
           imageStyle={styles.welcomeHeroImage}
         >
