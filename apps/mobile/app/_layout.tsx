@@ -7,7 +7,7 @@ import {
   useRootNavigationState,
   type Href,
 } from 'expo-router';
-import { ActivityIndicator, AppState, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, View } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -17,14 +17,16 @@ import { refreshRegisteredAndroidPushDevice } from '../lib/pushNotifications';
 import { appendQueryParams, sanitizeReturnTo } from '../lib/auth';
 import type { Language } from '../lib/translations';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+}
 
 function isUuid(value: unknown): value is string {
   return (
@@ -99,6 +101,9 @@ function useNotificationObserver() {
   const handledNotifications = useRef(new Set<string>());
 
   useEffect(() => {
+    // Expo Notifications response APIs are native-only; browser routes do not use push notifications.
+    if (Platform.OS === 'web') return;
+
     function redirect(response: Notifications.NotificationResponse) {
       const notification = response.notification;
       const identifier = notification.request.identifier;
@@ -121,6 +126,8 @@ function useNotificationObserver() {
 
 function useAndroidPushRegistrationSync() {
   useEffect(() => {
+    if (Platform.OS !== 'android') return;
+
     let active = true;
     const refresh = (force = false) => {
       if (!active) return;
