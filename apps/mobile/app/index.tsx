@@ -375,7 +375,7 @@ export default function MarketplaceDashboardScreen() {
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).dashboard;
   const [welcomeName, setWelcomeName] = useState<string | null>(null);
-remove avatar state  const [professions, setProfessions] = useState<Profession[]>([]);
+const [professions, setProfessions] = useState<Profession[]>([]);
   const [popularProfessions, setPopularProfessions] = useState<Profession[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [availableProviders, setAvailableProviders] = useState<Provider[]>([]);
@@ -457,7 +457,7 @@ remove avatar state  const [professions, setProfessions] = useState<Profession[]
           firstName(user?.user_metadata?.first_name) ??
           firstName(user?.user_metadata?.full_name),
       );
-remove avatar setter      const categoryIds = new Set(
+const categoryIds = new Set(
         ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
       );
       const activeProfessions = ((professionResult.data ?? []) as Profession[])
