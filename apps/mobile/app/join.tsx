@@ -68,12 +68,6 @@ export default function JoinScreen() {
         <Text style={styles.cardTitle}>{copy.join.customerTitle}</Text>
         <Text style={styles.cardDescription}>{copy.join.customerDescription}</Text>
         <View style={styles.actions}>
-          <Pressable
-            style={styles.secondaryButton}
-            onPress={() => openAccount('customer', 'login')}
-          >
-            <Text style={styles.secondaryButtonText}>{copy.join.signIn}</Text>
-          </Pressable>
           <Pressable style={styles.primaryButton} onPress={() => openAccount('customer', 'signup')}>
             <Text style={styles.primaryButtonText}>{copy.join.signUp}</Text>
           </Pressable>
@@ -87,12 +81,6 @@ export default function JoinScreen() {
         <Text style={styles.cardTitle}>{copy.join.providerTitle}</Text>
         <Text style={styles.cardDescription}>{copy.join.providerDescription}</Text>
         <View style={styles.actions}>
-          <Pressable
-            style={styles.secondaryButton}
-            onPress={() => openAccount('provider', 'login')}
-          >
-            <Text style={styles.secondaryButtonText}>{copy.join.signIn}</Text>
-          </Pressable>
           <Pressable style={styles.primaryButton} onPress={() => openAccount('provider', 'signup')}>
             <Text style={styles.primaryButtonText}>{copy.join.signUp}</Text>
           </Pressable>
