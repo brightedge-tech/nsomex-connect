@@ -50,7 +50,7 @@ export default function ResetPasswordScreen() {
 
     async function handleRecoveryUrl(url: string | null) {
       if (!active || handledLink.current) return;
-      if (!url) {
+      if (!url && !routeCode && !routeAccessToken && !routeRefreshToken && !routeError) {
         const { data, error } = await supabase.auth.getSession();
         if (!active) return;
         if (!error && data.session) setRecoveryReady(true);
