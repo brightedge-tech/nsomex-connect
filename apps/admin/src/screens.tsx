@@ -1708,16 +1708,17 @@ export function ProfessionalVerificationScreen({ t, notify }: ScreenProps) {
     } finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, [status]);
-  async function viewDocuments(row: VerificationApplication) {
-    setSelected(row);
-    setReason(row.review_reason ?? '');
-    if (documents[row.id]) return;
+  async function viewDocuments(row: AdminRow) {
+    const application = row as VerificationApplication;
+    setSelected(application);
+    setReason(application.review_reason ?? '');
+    if (documents[application.id]) return;
     try {
       const { data, error } = await requireSupabase().from('provider_application_documents')
         .select('id,storage_path,document_name,mime_type,document_type,created_at')
-        .eq('application_id', row.id).order('created_at');
+        .eq('application_id', application.id).order('created_at');
       if (error) throw error;
-      setDocuments(current => ({ ...current, [row.id]: (data ?? []) as VerificationDocument[] }));
+      setDocuments(current => ({ ...current, [application.id]: (data ?? []) as VerificationDocument[] }));
     } catch (error) { notify('error', errorText(error, t('error'))); }
   }
   async function openDocument(doc: VerificationDocument) {
