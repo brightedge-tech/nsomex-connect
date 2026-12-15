@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import * as DocumentPicker from 'expo-document-picker';
 import {
   Text,
   Pressable,
@@ -22,6 +23,8 @@ export default function ProviderRegistration() {
   const [location, setLocation] = useState('');
   const [profession, setProfession] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [identityDocument, setIdentityDocument] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [identityDocumentType, setIdentityDocumentType] = useState<'national_id' | 'passport'>('national_id');
 
   useEffect(() => {
     let active = true;
@@ -66,6 +69,27 @@ export default function ProviderRegistration() {
     };
   }, []);
 
+
+  async function chooseIdentityDocument() {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/jpeg', 'image/png'],
+        multiple: false,
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return;
+      const file = result.assets[0];
+      if (!file) return;
+      if (file.size !== undefined && file.size > 20 * 1024 * 1024) {
+        Alert.alert('File too large', 'Your identity document must be 20 MB or smaller.');
+        return;
+      }
+      setIdentityDocument(file);
+    } catch (error) {
+      Alert.alert('Document selection failed', error instanceof Error ? error.message : 'Please try again.');
+    }
+  }
+
   async function submitRegistration() {
     if (submitting) return;
 
@@ -79,6 +103,11 @@ export default function ProviderRegistration() {
 
     if (!fullName.trim() || !phone.trim() || !location.trim() || !profession.trim()) {
       Alert.alert('Missing information', 'Complete your name, phone, location and profession.');
+      return;
+    }
+
+    if (!identityDocument) {
+      Alert.alert('Identity document required', 'Upload a national ID card or passport before submitting your application.');
       return;
     }
 
@@ -147,6 +176,31 @@ export default function ProviderRegistration() {
         .single();
 
       if (applicationError) throw applicationError;
+
+      // Save the identity document against this exact application before it enters admin review.
+      const fileResponse = await fetch(identityDocument.uri);
+      if (!fileResponse.ok) throw new Error('Could not read the selected identity document.');
+      const fileBytes = await fileResponse.arrayBuffer();
+      if (fileBytes.byteLength > 20 * 1024 * 1024) throw new Error('Identity document exceeds the 20 MB limit.');
+      const safeName = identityDocument.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const storagePath = `${user.id}/${application.id}/${Date.now().toString(36)}-${safeName}`;
+      const { error: storageError } = await supabase.storage.from('provider-documents').upload(storagePath, fileBytes, {
+        contentType: identityDocument.mimeType ?? 'application/octet-stream', upsert: false,
+      });
+      if (storageError) throw storageError;
+      const documentType = identityDocumentType;
+      const { error: documentError } = await supabase.from('provider_application_documents').insert({
+        application_id: application.id,
+        user_id: user.id,
+        storage_path: storagePath,
+        document_name: identityDocument.name,
+        mime_type: identityDocument.mimeType ?? 'application/octet-stream',
+        document_type: documentType,
+      });
+      if (documentError) {
+        await supabase.storage.from('provider-documents').remove([storagePath]);
+        throw documentError;
+      }
 
       router.push({
         pathname: '/provider/verification/[id]',
@@ -266,6 +320,19 @@ export default function ProviderRegistration() {
         value={location}
         onChangeText={setLocation}
       />
+
+      <Text style={styles.label}>Identity document type *</Text>
+      <Pressable style={styles.option} onPress={() => setIdentityDocumentType('national_id')} disabled={submitting}>
+        <Text style={styles.optionTitle}>{identityDocumentType === 'national_id' ? '✓ National ID card' : 'National ID card'}</Text>
+      </Pressable>
+      <Pressable style={styles.option} onPress={() => setIdentityDocumentType('passport')} disabled={submitting}>
+        <Text style={styles.optionTitle}>{identityDocumentType === 'passport' ? '✓ Passport' : 'Passport'}</Text>
+      </Pressable>
+      <Text style={styles.label}>Upload selected document * (PDF, JPEG or PNG; max 20 MB)</Text>
+      <Pressable style={styles.option} onPress={() => void chooseIdentityDocument()} disabled={submitting}>
+        <Text style={styles.optionTitle}>{identityDocument ? identityDocument.name : 'Upload identity document'}</Text>
+        <Text style={styles.description}>{identityDocument ? 'Document selected. It will be securely attached to your application.' : 'Required before your application can be submitted.'}</Text>
+      </Pressable>
 
       <Text style={styles.label}>
         {providerType === 'restaurant'
