@@ -96,7 +96,7 @@ export default function ResetPasswordScreen() {
           handledLink.current = true;
           const { error } = await supabase.auth.verifyOtp({
             token_hash: params.token_hash,
-            type: (params.type === 'recovery' ? 'recovery' : 'recovery'),
+            type: 'recovery',
           });
           if (error) throw error;
         } else if (params.code) {
@@ -145,6 +145,19 @@ export default function ResetPasswordScreen() {
   }, [routeCode, routeAccessToken, routeRefreshToken, routeError, routeTokenHash, routeType]);
 
   async function savePassword() {
+    // A password update must be backed by a valid Supabase recovery session.
+    if (!recoveryReady) {
+      const { data, error } = await supabase.auth.getSession();
+      if (error || !data.session) {
+        Alert.alert(
+          'Recovery link required',
+          'The password fields are ready, but this app has not received a valid recovery session. Open the newest password-reset email link on this phone, then try again.',
+        );
+        return;
+      }
+      setRecoveryReady(true);
+    }
+
     const validation = validatePasswordStrength(password);
     if (!validation.valid) {
       Alert.alert('Choose a stronger password', validation.error ?? 'Please choose a stronger password.');
@@ -180,8 +193,13 @@ export default function ResetPasswordScreen() {
         <Text style={styles.subtitle}>Enter and confirm your new password to secure your account.</Text>
         {checkingLink ? (
           <ActivityIndicator size="large" color="#16804A" style={styles.loader} />
-        ) : recoveryReady ? (
+        ) : (
           <>
+            {!recoveryReady ? (
+              <Text style={styles.subtitle}>
+                Your password-reset link has not been verified yet. You can enter a new password below, but the app must receive a valid recovery link before it can save the change.
+              </Text>
+            ) : null}
             <Text style={styles.label}>New password</Text>
             <TextInput
               style={styles.input}
@@ -214,13 +232,6 @@ export default function ResetPasswordScreen() {
             </Pressable>
             <Pressable style={[styles.button, loading && styles.disabled]} onPress={() => void savePassword()} disabled={loading}>
               {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Update password</Text>}
-            </Pressable>
-          </>
-        ) : (
-          <>
-            <Text style={styles.subtitle}>This link is missing or has expired. Return to sign in and request a new password-reset email.</Text>
-            <Pressable style={styles.button} onPress={() => router.replace({ pathname: '/account', params: { mode: 'login' } })}>
-              <Text style={styles.buttonText}>Back to sign in</Text>
             </Pressable>
           </>
         )}
