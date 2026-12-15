@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { validatePasswordStrength } from '../lib/auth';
 
@@ -31,7 +31,19 @@ export default function ResetPasswordScreen() {
   const [loading, setLoading] = useState(false);
   const [checkingLink, setCheckingLink] = useState(true);
   const [recoveryReady, setRecoveryReady] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false);
   const handledLink = useRef(false);
+  const routeParams = useLocalSearchParams<{
+    code?: string | string[];
+    access_token?: string | string[];
+    refresh_token?: string | string[];
+    error_description?: string | string[];
+  }>();
+  const routeCode = Array.isArray(routeParams.code) ? routeParams.code[0] : routeParams.code;
+  const routeAccessToken = Array.isArray(routeParams.access_token) ? routeParams.access_token[0] : routeParams.access_token;
+  const routeRefreshToken = Array.isArray(routeParams.refresh_token) ? routeParams.refresh_token[0] : routeParams.refresh_token;
+  const routeError = Array.isArray(routeParams.error_description) ? routeParams.error_description[0] : routeParams.error_description;
 
   useEffect(() => {
     let active = true;
@@ -46,13 +58,19 @@ export default function ResetPasswordScreen() {
         return;
       }
 
-      let params: RecoveryParams;
-      try {
-        params = readRecoveryParams(url);
-      } catch {
-        if (active) setCheckingLink(false);
-        return;
+      let params: RecoveryParams = {};
+      if (url) {
+        try {
+          params = readRecoveryParams(url);
+        } catch {
+          // Expo Router can consume the initial URL before Linking.getInitialURL resolves.
+          // Fall back to the route parameters supplied by Expo Router below.
+        }
       }
+      params.code ??= routeCode;
+      params.access_token ??= routeAccessToken;
+      params.refresh_token ??= routeRefreshToken;
+      params.error_description ??= routeError;
 
       if (params.error_description) {
         handledLink.current = true;
@@ -98,11 +116,16 @@ export default function ResetPasswordScreen() {
     const subscription = Linking.addEventListener('url', ({ url }) => {
       void handleRecoveryUrl(url);
     });
+    // Expo Router parses deep-link query parameters into the screen route. Process
+    // those directly as well, because the native Linking URL may already be consumed.
+    if (routeCode || routeAccessToken || routeError) {
+      void handleRecoveryUrl(null);
+    }
     return () => {
       active = false;
       subscription.remove();
     };
-  }, []);
+  }, [routeCode, routeAccessToken, routeRefreshToken, routeError]);
 
   async function savePassword() {
     const validation = validatePasswordStrength(password);
@@ -148,24 +171,30 @@ export default function ResetPasswordScreen() {
               value={password}
               onChangeText={setPassword}
               placeholder="At least 9 characters"
-              secureTextEntry
+              secureTextEntry={!passwordVisible}
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="new-password"
               textContentType="newPassword"
             />
+            <Pressable onPress={() => setPasswordVisible((visible) => !visible)} accessibilityRole="button">
+              <Text style={styles.visibilityText}>{passwordVisible ? 'Hide password' : 'Show password'}</Text>
+            </Pressable>
             <Text style={styles.label}>Confirm new password</Text>
             <TextInput
               style={styles.input}
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               placeholder="Enter the password again"
-              secureTextEntry
+              secureTextEntry={!confirmPasswordVisible}
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="new-password"
               textContentType="newPassword"
             />
+            <Pressable onPress={() => setConfirmPasswordVisible((visible) => !visible)} accessibilityRole="button">
+              <Text style={styles.visibilityText}>{confirmPasswordVisible ? 'Hide password' : 'Show password'}</Text>
+            </Pressable>
             <Pressable style={[styles.button, loading && styles.disabled]} onPress={() => void savePassword()} disabled={loading}>
               {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Update password</Text>}
             </Pressable>
@@ -190,6 +219,7 @@ const styles = StyleSheet.create({
   title: { color: '#15251A', fontSize: 24, fontWeight: '900' },
   subtitle: { color: '#66736A', fontSize: 14, lineHeight: 21, marginTop: 8 },
   label: { color: '#263B2D', fontSize: 13, fontWeight: '700', marginTop: 18, marginBottom: 7 },
+  visibilityText: { color: '#16804A', fontSize: 12, fontWeight: '700', marginTop: 7, alignSelf: 'flex-end' },
   input: { backgroundColor: '#F8FAF8', borderWidth: 1, borderColor: '#DDE6DE', borderRadius: 11, paddingHorizontal: 14, minHeight: 51, color: '#15251A' },
   button: { backgroundColor: '#16804A', borderRadius: 11, minHeight: 51, alignItems: 'center', justifyContent: 'center', marginTop: 22 },
   buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
