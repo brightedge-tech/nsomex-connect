@@ -9,6 +9,8 @@ type RecoveryParams = {
   access_token?: string;
   refresh_token?: string;
   error_description?: string;
+  token_hash?: string;
+  type?: string;
 };
 
 function readRecoveryParams(url: string): RecoveryParams {
@@ -22,6 +24,8 @@ function readRecoveryParams(url: string): RecoveryParams {
       parsed.searchParams.get('error_description') ??
       hash.get('error_description') ??
       undefined,
+    token_hash: parsed.searchParams.get('token_hash') ?? hash.get('token_hash') ?? undefined,
+    type: parsed.searchParams.get('type') ?? hash.get('type') ?? undefined,
   };
 }
 
@@ -39,18 +43,22 @@ export default function ResetPasswordScreen() {
     access_token?: string | string[];
     refresh_token?: string | string[];
     error_description?: string | string[];
+    token_hash?: string | string[];
+    type?: string | string[];
   }>();
   const routeCode = Array.isArray(routeParams.code) ? routeParams.code[0] : routeParams.code;
   const routeAccessToken = Array.isArray(routeParams.access_token) ? routeParams.access_token[0] : routeParams.access_token;
   const routeRefreshToken = Array.isArray(routeParams.refresh_token) ? routeParams.refresh_token[0] : routeParams.refresh_token;
   const routeError = Array.isArray(routeParams.error_description) ? routeParams.error_description[0] : routeParams.error_description;
+  const routeTokenHash = Array.isArray(routeParams.token_hash) ? routeParams.token_hash[0] : routeParams.token_hash;
+  const routeType = Array.isArray(routeParams.type) ? routeParams.type[0] : routeParams.type;
 
   useEffect(() => {
     let active = true;
 
     async function handleRecoveryUrl(url: string | null) {
       if (!active || handledLink.current) return;
-      if (!url && !routeCode && !routeAccessToken && !routeRefreshToken && !routeError) {
+      if (!url && !routeCode && !routeAccessToken && !routeRefreshToken && !routeError && !routeTokenHash) {
         const { data, error } = await supabase.auth.getSession();
         if (!active) return;
         if (!error && data.session) setRecoveryReady(true);
@@ -71,6 +79,8 @@ export default function ResetPasswordScreen() {
       params.access_token ??= routeAccessToken;
       params.refresh_token ??= routeRefreshToken;
       params.error_description ??= routeError;
+      params.token_hash ??= routeTokenHash;
+      params.type ??= routeType;
 
       if (params.error_description) {
         handledLink.current = true;
@@ -82,7 +92,14 @@ export default function ResetPasswordScreen() {
       }
 
       try {
-        if (params.code) {
+        if (params.token_hash) {
+          handledLink.current = true;
+          const { error } = await supabase.auth.verifyOtp({
+            token_hash: params.token_hash,
+            type: (params.type === 'recovery' ? 'recovery' : 'recovery'),
+          });
+          if (error) throw error;
+        } else if (params.code) {
           handledLink.current = true;
           const { error } = await supabase.auth.exchangeCodeForSession(params.code);
           if (error) throw error;
@@ -118,14 +135,14 @@ export default function ResetPasswordScreen() {
     });
     // Expo Router parses deep-link query parameters into the screen route. Process
     // those directly as well, because the native Linking URL may already be consumed.
-    if (routeCode || routeAccessToken || routeError) {
+    if (routeCode || routeAccessToken || routeError || routeTokenHash) {
       void handleRecoveryUrl(null);
     }
     return () => {
       active = false;
       subscription.remove();
     };
-  }, [routeCode, routeAccessToken, routeRefreshToken, routeError]);
+  }, [routeCode, routeAccessToken, routeRefreshToken, routeError, routeTokenHash, routeType]);
 
   async function savePassword() {
     const validation = validatePasswordStrength(password);
