@@ -585,6 +585,35 @@ export default function AccountScreen() {
     }
   }
 
+  async function handleForgotPassword() {
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.length > 320 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(cleanEmail)) {
+      Alert.alert(copy.account.errorTitle, copy.account.invalidEmail);
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: 'nsomex-connect://reset-password',
+      });
+      if (error) throw error;
+      Alert.alert(
+        language === 'fr' ? 'Vérifiez votre e-mail' : 'Check your email',
+        language === 'fr'
+          ? 'Si un compte correspond à cette adresse, un lien de réinitialisation a été envoyé. Ouvrez-le sur votre téléphone avec NSOMEX Connect installé.'
+          : 'If an account exists for this address, a password-reset link has been sent. Open it on this phone with NSOMEX Connect installed.',
+      );
+    } catch (error) {
+      console.error('Unable to request password recovery', error);
+      Alert.alert(
+        copy.account.errorTitle,
+        error instanceof Error ? error.message : copy.account.accountError,
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleLogout() {
     setLoading(true);
     let pushUnregisterFailed = false;
@@ -929,6 +958,16 @@ export default function AccountScreen() {
                   autoComplete="current-password"
                   textContentType="password"
                 />
+                <Pressable
+                  style={styles.switchButton}
+                  onPress={() => void handleForgotPassword()}
+                  disabled={loading}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.switchText}>
+                    {language === 'fr' ? 'Mot de passe oublié ?' : 'Forgot password?'}
+                  </Text>
+                </Pressable>
               </>
             )}
             <Pressable
