@@ -41,7 +41,17 @@ type ProviderNotification = {
 };
 
 function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+  if (error instanceof Error) return error.message;
+
+  if (error && typeof error === 'object' && 'message' in error) {
+    const details = error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+    const parts = [details.message, details.details, details.hint]
+      .filter((part): part is string => typeof part === 'string' && part.length > 0);
+    const message = parts.join(' · ');
+    return details.code ? `${String(details.code)}: ${message || fallback}` : message || fallback;
+  }
+
+  return fallback;
 }
 
 function getRequiredDocuments(
