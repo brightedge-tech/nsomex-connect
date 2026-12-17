@@ -9,26 +9,41 @@ type RecoveryParams = {
   access_token?: string;
   refresh_token?: string;
   error_description?: string;
+  error?: string;
+  error_code?: string;
   token_hash?: string;
-  token?: string;
   type?: string;
 };
 
+/**
+ * Android custom-scheme URLs can be delivered with auth values in the URL
+ * fragment. Parse the query and fragment separately instead of relying on
+ * URL() to interpret a non-HTTP scheme.
+ */
 function readRecoveryParams(url: string): RecoveryParams {
-  const parsed = new URL(url);
-  const hash = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+  const hashIndex = url.indexOf('#');
+  const beforeHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+  const fragment = hashIndex >= 0 ? url.slice(hashIndex + 1) : '';
+  const queryIndex = beforeHash.indexOf('?');
+  const query = queryIndex >= 0 ? beforeHash.slice(queryIndex + 1) : '';
+  const queryParams = new URLSearchParams(query);
+  const fragmentParams = new URLSearchParams(fragment);
+  const get = (key: string) => queryParams.get(key) ?? fragmentParams.get(key) ?? undefined;
+
   return {
-    code: parsed.searchParams.get('code') ?? undefined,
-    access_token: parsed.searchParams.get('access_token') ?? hash.get('access_token') ?? undefined,
-    refresh_token: parsed.searchParams.get('refresh_token') ?? hash.get('refresh_token') ?? undefined,
-    error_description:
-      parsed.searchParams.get('error_description') ??
-      hash.get('error_description') ??
-      undefined,
-    token_hash: parsed.searchParams.get('token_hash') ?? hash.get('token_hash') ?? undefined,
-    token: parsed.searchParams.get('token') ?? hash.get('token') ?? undefined,
-    type: parsed.searchParams.get('type') ?? hash.get('type') ?? undefined,
+    code: get('code'),
+    access_token: get('access_token'),
+    refresh_token: get('refresh_token'),
+    error_description: get('error_description'),
+    error: get('error'),
+    error_code: get('error_code'),
+    token_hash: get('token_hash'),
+    type: get('type'),
   };
+}
+
+function first(value?: string | string[]) {
+  return Array.isArray(value) ? value[0] : value;
 }
 
 export default function ResetPasswordScreen() {
@@ -40,133 +55,163 @@ export default function ResetPasswordScreen() {
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false);
   const handledLink = useRef(false);
-  const routeParams = useLocalSearchParams<{
+  const processingLink = useRef(false);
+  const params = useLocalSearchParams<{
     code?: string | string[];
     access_token?: string | string[];
     refresh_token?: string | string[];
     error_description?: string | string[];
+    error?: string | string[];
+    error_code?: string | string[];
     token_hash?: string | string[];
-    token?: string | string[];
     type?: string | string[];
   }>();
-  const routeCode = Array.isArray(routeParams.code) ? routeParams.code[0] : routeParams.code;
-  const routeAccessToken = Array.isArray(routeParams.access_token) ? routeParams.access_token[0] : routeParams.access_token;
-  const routeRefreshToken = Array.isArray(routeParams.refresh_token) ? routeParams.refresh_token[0] : routeParams.refresh_token;
-  const routeError = Array.isArray(routeParams.error_description) ? routeParams.error_description[0] : routeParams.error_description;
-  const routeTokenHash = Array.isArray(routeParams.token_hash) ? routeParams.token_hash[0] : routeParams.token_hash;
-  const routeToken = Array.isArray(routeParams.token) ? routeParams.token[0] : routeParams.token;
-  const routeType = Array.isArray(routeParams.type) ? routeParams.type[0] : routeParams.type;
+
+  const routeParams: RecoveryParams = {
+    code: first(params.code),
+    access_token: first(params.access_token),
+    refresh_token: first(params.refresh_token),
+    error_description: first(params.error_description),
+    error: first(params.error),
+    error_code: first(params.error_code),
+    token_hash: first(params.token_hash),
+    type: first(params.type),
+  };
 
   useEffect(() => {
     let active = true;
 
     async function handleRecoveryUrl(url: string | null) {
-      if (!active || handledLink.current) return;
-      if (!url && !routeCode && !routeAccessToken && !routeRefreshToken && !routeError && !routeTokenHash && !routeToken) {
-        const { data, error } = await supabase.auth.getSession();
-        if (!active) return;
-        if (!error && data.session) setRecoveryReady(true);
-        setCheckingLink(false);
-        return;
-      }
+      if (!active || handledLink.current || processingLink.current) return;
 
-      let params: RecoveryParams = {};
+      let incoming: RecoveryParams = {};
       if (url) {
         try {
-          params = readRecoveryParams(url);
-        } catch {
-          // Expo Router can consume the initial URL before Linking.getInitialURL resolves.
-          // Fall back to the route parameters supplied by Expo Router below.
+          incoming = readRecoveryParams(url);
+        } catch (error) {
+          console.warn('Could not parse password recovery callback URL', error);
         }
       }
-      params.code ??= routeCode;
-      params.access_token ??= routeAccessToken;
-      params.refresh_token ??= routeRefreshToken;
-      params.error_description ??= routeError;
-      params.token_hash ??= routeTokenHash;
-      params.token ??= routeToken;
-      params.type ??= routeType;
 
-      if (params.error_description) {
+      const recovery: RecoveryParams = {
+        ...incoming,
+        ...Object.fromEntries(
+          Object.entries(routeParams).filter(([, value]) => value !== undefined && value !== '')
+        ),
+      };
+
+      if (recovery.error || recovery.error_code || recovery.error_description) {
         handledLink.current = true;
         if (active) {
           setCheckingLink(false);
-          Alert.alert('Recovery link error', params.error_description);
+          Alert.alert(
+            'Recovery link error',
+            recovery.error_description ?? recovery.error_code ?? recovery.error ?? 'The recovery link could not be verified. Request a new one.',
+          );
         }
         return;
       }
 
+      // The Supabase GET /verify email link redirects back to this app with
+      // access_token + refresh_token in the fragment and type=recovery.
+      if (recovery.type !== 'recovery') {
+        if (active) setCheckingLink(false);
+        return;
+      }
+
+      processingLink.current = true;
       try {
-        const recoveryToken = params.token_hash ?? params.token;
-        if (recoveryToken) {
-          handledLink.current = true;
-          const { error } = await supabase.auth.verifyOtp({
-            token_hash: recoveryToken,
+        let session = null;
+
+        if (recovery.access_token && recovery.refresh_token) {
+          const { data, error } = await supabase.auth.setSession({
+            access_token: recovery.access_token,
+            refresh_token: recovery.refresh_token,
+          });
+          if (error) throw error;
+          session = data.session;
+        } else if (recovery.code) {
+          const { data, error } = await supabase.auth.exchangeCodeForSession(recovery.code);
+          if (error) throw error;
+          session = data.session;
+        } else if (recovery.token_hash) {
+          const { data, error } = await supabase.auth.verifyOtp({
+            token_hash: recovery.token_hash,
             type: 'recovery',
           });
           if (error) throw error;
-        } else if (params.code) {
-          handledLink.current = true;
-          const { error } = await supabase.auth.exchangeCodeForSession(params.code);
-          if (error) throw error;
-        } else if (params.access_token && params.refresh_token) {
-          handledLink.current = true;
-          const { error } = await supabase.auth.setSession({
-            access_token: params.access_token,
-            refresh_token: params.refresh_token,
-          });
-          if (error) throw error;
+          session = data.session;
         } else {
-          const { data, error } = await supabase.auth.getSession();
-          if (error) throw error;
-          if (!data.session) throw new Error('This recovery link is incomplete. Request a new password-reset email.');
+          throw new Error('The verified recovery callback did not contain a session. Request a fresh password-reset email and open it on this phone.');
         }
+
+        if (!session) throw new Error('Supabase verified the link but did not return a recovery session.');
+        handledLink.current = true;
         if (active) setRecoveryReady(true);
       } catch (error) {
         console.error('Unable to establish password recovery session', error);
         if (active) {
           Alert.alert(
-            'Invalid or expired link',
-            error instanceof Error ? error.message : 'Please request a new password-reset email.',
+            'Unable to verify recovery link',
+            error instanceof Error ? error.message : 'Request a fresh password-reset email and try again.',
           );
         }
       } finally {
+        processingLink.current = false;
         if (active) setCheckingLink(false);
       }
     }
 
     const authListener = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY' && session) setRecoveryReady(true);
+      if (event === 'PASSWORD_RECOVERY' && session) {
+        handledLink.current = true;
+        setRecoveryReady(true);
+        setCheckingLink(false);
+      }
     });
 
-    void Linking.getInitialURL().then((url) => handleRecoveryUrl(url));
     const subscription = Linking.addEventListener('url', ({ url }) => {
       void handleRecoveryUrl(url);
     });
-    // Expo Router parses deep-link query parameters into the screen route. Process
-    // those directly as well, because the native Linking URL may already be consumed.
-    if (routeCode || routeAccessToken || routeError || routeTokenHash || routeToken) {
+
+    void Linking.getInitialURL().then((url) => {
+      if (!active) return;
+      void handleRecoveryUrl(url);
+    }).catch((error) => {
+      console.warn('Unable to read initial recovery URL', error);
+      if (active) setCheckingLink(false);
+    });
+
+    // Expo Router may expose callback query parameters separately from Linking.
+    if (Object.values(routeParams).some((value) => Boolean(value))) {
       void handleRecoveryUrl(null);
     }
+
     return () => {
       active = false;
       subscription.remove();
       authListener.data.subscription.unsubscribe();
     };
-  }, [routeCode, routeAccessToken, routeRefreshToken, routeError, routeTokenHash, routeToken, routeType]);
+  }, [
+    routeParams.code,
+    routeParams.access_token,
+    routeParams.refresh_token,
+    routeParams.error_description,
+    routeParams.error,
+    routeParams.error_code,
+    routeParams.token_hash,
+    routeParams.type,
+  ]);
 
   async function savePassword() {
-    // A password update must be backed by a valid Supabase recovery session.
+    if (loading) return;
+
     if (!recoveryReady) {
-      const { data, error } = await supabase.auth.getSession();
-      if (error || !data.session) {
-        Alert.alert(
-          'Recovery link required',
-          'The password fields are ready, but this app has not received a valid recovery session. Open the newest password-reset email link on this phone, then try again.',
-        );
-        return;
-      }
-      setRecoveryReady(true);
+      Alert.alert(
+        'Recovery link not verified',
+        'Supabase has not established a password-recovery session. Please open a fresh Reset Password email link on this phone before updating your password.',
+      );
+      return;
     }
 
     const validation = validatePasswordStrength(password);
@@ -181,15 +226,20 @@ export default function ResetPasswordScreen() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password });
+      const { data, error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
+      if (!data.user) throw new Error('Supabase did not confirm the password update.');
+
       await supabase.auth.signOut();
       Alert.alert('Password updated', 'Your password has been changed. Sign in with your new password.', [
-        { text: 'OK', onPress: () => router.replace({ pathname: '/account', params: { mode: 'login' } }) },
+        { text: 'Continue', onPress: () => router.replace({ pathname: '/account', params: { mode: 'login' } }) },
       ]);
     } catch (error) {
       console.error('Unable to update password', error);
-      Alert.alert('Unable to update password', error instanceof Error ? error.message : 'Please request a new recovery link.');
+      Alert.alert(
+        'Unable to update password',
+        error instanceof Error ? error.message : 'Please request a new recovery link and try again.',
+      );
     } finally {
       setLoading(false);
     }
@@ -208,7 +258,7 @@ export default function ResetPasswordScreen() {
           <>
             {!recoveryReady ? (
               <Text style={styles.subtitle}>
-                Your password-reset link has not been verified yet. You can enter a new password below, but the app must receive a valid recovery link before it can save the change.
+                Your recovery link has not been verified. Open the Reset Password link from your newest email on this phone.
               </Text>
             ) : null}
             <Text style={styles.label}>New password</Text>
