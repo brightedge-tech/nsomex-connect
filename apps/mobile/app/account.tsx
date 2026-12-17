@@ -587,7 +587,7 @@ export default function AccountScreen() {
 
   async function handleForgotPassword() {
     const cleanEmail = email.trim().toLowerCase();
-    if (cleanEmail.length > 320 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(cleanEmail)) {
+    if (cleanEmail.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       Alert.alert(copy.account.errorTitle, copy.account.invalidEmail);
       return;
     }
