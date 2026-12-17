@@ -120,6 +120,15 @@ export default function ResetPasswordScreen() {
       const hasRecoveryTokenHash = Boolean(recovery.token_hash && recovery.type === 'recovery');
 
       if (!hasTokenPair && !hasAuthCode && !hasRecoveryTokenHash) {
+        // The root app may already have consumed the Supabase callback and
+        // persisted the session before this screen mounts. Recover that
+        // existing session instead of relying only on a missed auth event.
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (data.session) {
+          handledLink.current = true;
+          if (active) setRecoveryReady(true);
+        }
         if (active) setCheckingLink(false);
         return;
       }
@@ -211,13 +220,23 @@ export default function ResetPasswordScreen() {
   async function savePassword() {
     if (loading) return;
 
-    if (!recoveryReady) {
+    // Re-check the persisted Supabase session at the moment Update is pressed.
+    // The recovery callback can be processed by the root auth listener before
+    // this screen's local PASSWORD_RECOVERY listener is mounted.
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) {
+      Alert.alert('Session check failed', sessionError.message);
+      return;
+    }
+    if (!sessionData.session) {
+      setRecoveryReady(false);
       Alert.alert(
-        'Recovery link not verified',
-        'Supabase has not established a password-recovery session. Please open a fresh Reset Password email link on this phone before updating your password.',
+        'Recovery session unavailable',
+        'Supabase has not saved a signed-in recovery session on this device. The password cannot be changed until the recovery callback establishes that session.',
       );
       return;
     }
+    if (!recoveryReady) setRecoveryReady(true);
 
     const validation = validatePasswordStrength(password);
     if (!validation.valid) {
