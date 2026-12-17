@@ -9,6 +9,9 @@ type RecoveryParams = {
   access_token?: string;
   refresh_token?: string;
   error_description?: string;
+  token_hash?: string;
+  token?: string;
+  type?: string;
 };
 
 function readRecoveryParams(url: string): RecoveryParams {
@@ -22,6 +25,9 @@ function readRecoveryParams(url: string): RecoveryParams {
       parsed.searchParams.get('error_description') ??
       hash.get('error_description') ??
       undefined,
+    token_hash: parsed.searchParams.get('token_hash') ?? hash.get('token_hash') ?? undefined,
+    token: parsed.searchParams.get('token') ?? hash.get('token') ?? undefined,
+    type: parsed.searchParams.get('type') ?? hash.get('type') ?? undefined,
   };
 }
 
@@ -39,18 +45,24 @@ export default function ResetPasswordScreen() {
     access_token?: string | string[];
     refresh_token?: string | string[];
     error_description?: string | string[];
+    token_hash?: string | string[];
+    token?: string | string[];
+    type?: string | string[];
   }>();
   const routeCode = Array.isArray(routeParams.code) ? routeParams.code[0] : routeParams.code;
   const routeAccessToken = Array.isArray(routeParams.access_token) ? routeParams.access_token[0] : routeParams.access_token;
   const routeRefreshToken = Array.isArray(routeParams.refresh_token) ? routeParams.refresh_token[0] : routeParams.refresh_token;
   const routeError = Array.isArray(routeParams.error_description) ? routeParams.error_description[0] : routeParams.error_description;
+  const routeTokenHash = Array.isArray(routeParams.token_hash) ? routeParams.token_hash[0] : routeParams.token_hash;
+  const routeToken = Array.isArray(routeParams.token) ? routeParams.token[0] : routeParams.token;
+  const routeType = Array.isArray(routeParams.type) ? routeParams.type[0] : routeParams.type;
 
   useEffect(() => {
     let active = true;
 
     async function handleRecoveryUrl(url: string | null) {
       if (!active || handledLink.current) return;
-      if (!url && !routeCode && !routeAccessToken && !routeRefreshToken && !routeError) {
+      if (!url && !routeCode && !routeAccessToken && !routeRefreshToken && !routeError && !routeTokenHash && !routeToken) {
         const { data, error } = await supabase.auth.getSession();
         if (!active) return;
         if (!error && data.session) setRecoveryReady(true);
@@ -71,6 +83,9 @@ export default function ResetPasswordScreen() {
       params.access_token ??= routeAccessToken;
       params.refresh_token ??= routeRefreshToken;
       params.error_description ??= routeError;
+      params.token_hash ??= routeTokenHash;
+      params.token ??= routeToken;
+      params.type ??= routeType;
 
       if (params.error_description) {
         handledLink.current = true;
@@ -82,7 +97,15 @@ export default function ResetPasswordScreen() {
       }
 
       try {
-        if (params.code) {
+        const recoveryToken = params.token_hash ?? params.token;
+        if (recoveryToken) {
+          handledLink.current = true;
+          const { error } = await supabase.auth.verifyOtp({
+            token_hash: recoveryToken,
+            type: 'recovery',
+          });
+          if (error) throw error;
+        } else if (params.code) {
           handledLink.current = true;
           const { error } = await supabase.auth.exchangeCodeForSession(params.code);
           if (error) throw error;
@@ -112,22 +135,40 @@ export default function ResetPasswordScreen() {
       }
     }
 
+    const authListener = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY' && session) setRecoveryReady(true);
+    });
+
     void Linking.getInitialURL().then((url) => handleRecoveryUrl(url));
     const subscription = Linking.addEventListener('url', ({ url }) => {
       void handleRecoveryUrl(url);
     });
     // Expo Router parses deep-link query parameters into the screen route. Process
     // those directly as well, because the native Linking URL may already be consumed.
-    if (routeCode || routeAccessToken || routeError) {
+    if (routeCode || routeAccessToken || routeError || routeTokenHash || routeToken) {
       void handleRecoveryUrl(null);
     }
     return () => {
       active = false;
       subscription.remove();
+      authListener.data.subscription.unsubscribe();
     };
-  }, [routeCode, routeAccessToken, routeRefreshToken, routeError]);
+  }, [routeCode, routeAccessToken, routeRefreshToken, routeError, routeTokenHash, routeToken, routeType]);
 
   async function savePassword() {
+    // A password update must be backed by a valid Supabase recovery session.
+    if (!recoveryReady) {
+      const { data, error } = await supabase.auth.getSession();
+      if (error || !data.session) {
+        Alert.alert(
+          'Recovery link required',
+          'The password fields are ready, but this app has not received a valid recovery session. Open the newest password-reset email link on this phone, then try again.',
+        );
+        return;
+      }
+      setRecoveryReady(true);
+    }
+
     const validation = validatePasswordStrength(password);
     if (!validation.valid) {
       Alert.alert('Choose a stronger password', validation.error ?? 'Please choose a stronger password.');
@@ -163,8 +204,13 @@ export default function ResetPasswordScreen() {
         <Text style={styles.subtitle}>Enter and confirm your new password to secure your account.</Text>
         {checkingLink ? (
           <ActivityIndicator size="large" color="#16804A" style={styles.loader} />
-        ) : recoveryReady ? (
+        ) : (
           <>
+            {!recoveryReady ? (
+              <Text style={styles.subtitle}>
+                Your password-reset link has not been verified yet. You can enter a new password below, but the app must receive a valid recovery link before it can save the change.
+              </Text>
+            ) : null}
             <Text style={styles.label}>New password</Text>
             <TextInput
               style={styles.input}
@@ -197,13 +243,6 @@ export default function ResetPasswordScreen() {
             </Pressable>
             <Pressable style={[styles.button, loading && styles.disabled]} onPress={() => void savePassword()} disabled={loading}>
               {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Update password</Text>}
-            </Pressable>
-          </>
-        ) : (
-          <>
-            <Text style={styles.subtitle}>This link is missing or has expired. Return to sign in and request a new password-reset email.</Text>
-            <Pressable style={styles.button} onPress={() => router.replace({ pathname: '/account', params: { mode: 'login' } })}>
-              <Text style={styles.buttonText}>Back to sign in</Text>
             </Pressable>
           </>
         )}
