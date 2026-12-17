@@ -112,9 +112,14 @@ export default function ResetPasswordScreen() {
         return;
       }
 
-      // The Supabase GET /verify email link redirects back to this app with
-      // access_token + refresh_token in the fragment and type=recovery.
-      if (recovery.type !== 'recovery') {
+      // Supabase may return either an implicit-flow token pair or a PKCE
+      // authorization code. A PKCE callback commonly contains only ?code=...
+      // and does NOT include type=recovery, so do not reject it based on type.
+      const hasTokenPair = Boolean(recovery.access_token && recovery.refresh_token);
+      const hasAuthCode = Boolean(recovery.code);
+      const hasRecoveryTokenHash = Boolean(recovery.token_hash && recovery.type === 'recovery');
+
+      if (!hasTokenPair && !hasAuthCode && !hasRecoveryTokenHash) {
         if (active) setCheckingLink(false);
         return;
       }
@@ -123,7 +128,7 @@ export default function ResetPasswordScreen() {
       try {
         let session = null;
 
-        if (recovery.access_token && recovery.refresh_token) {
+        if (hasTokenPair) {
           const { data, error } = await supabase.auth.setSession({
             access_token: recovery.access_token,
             refresh_token: recovery.refresh_token,
