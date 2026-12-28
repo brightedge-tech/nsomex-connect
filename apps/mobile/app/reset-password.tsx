@@ -52,6 +52,7 @@ export default function ResetPasswordScreen() {
   const [loading, setLoading] = useState(false);
   const [checkingLink, setCheckingLink] = useState(true);
   const [recoveryReady, setRecoveryReady] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false);
   const handledLink = useRef(false);
@@ -120,16 +121,23 @@ export default function ResetPasswordScreen() {
       const hasRecoveryTokenHash = Boolean(recovery.token_hash && recovery.type === 'recovery');
 
       if (!hasTokenPair && !hasAuthCode && !hasRecoveryTokenHash) {
-        // The root app may already have consumed the Supabase callback and
-        // persisted the session before this screen mounts. Recover that
-        // existing session instead of relying only on a missed auth event.
-        const { data, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        if (data.session) {
-          handledLink.current = true;
-          if (active) setRecoveryReady(true);
+        // A regular signed-in session is not proof of a password-recovery link.
+        // Never enable password changes without verifying a recovery callback.
+        if (active) {
+          setRecoveryReady(false);
+          setRecoveryError('Recovery link not verified. Open the newest Reset Password email link on this phone. If it has expired, request a new one.');
+          setCheckingLink(false);
         }
-        if (active) setCheckingLink(false);
+        return;
+      }
+
+      // Implicit-flow token pairs must explicitly identify a recovery callback.
+      if (hasTokenPair && recovery.type !== 'recovery') {
+        if (active) {
+          setRecoveryReady(false);
+          setRecoveryError('This is not a password-recovery link. Request a new Reset Password email.');
+          setCheckingLink(false);
+        }
         return;
       }
 
@@ -161,14 +169,15 @@ export default function ResetPasswordScreen() {
 
         if (!session) throw new Error('Supabase verified the link but did not return a recovery session.');
         handledLink.current = true;
-        if (active) setRecoveryReady(true);
+        if (active) {
+          setRecoveryError('');
+          setRecoveryReady(true);
+        }
       } catch (error) {
         console.error('Unable to establish password recovery session', error);
         if (active) {
-          Alert.alert(
-            'Unable to verify recovery link',
-            error instanceof Error ? error.message : 'Request a fresh password-reset email and try again.',
-          );
+          setRecoveryReady(false);
+          setRecoveryError(error instanceof Error ? error.message : 'Request a fresh password-reset email and try again.');
         }
       } finally {
         processingLink.current = false;
@@ -179,6 +188,7 @@ export default function ResetPasswordScreen() {
     const authListener = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY' && session) {
         handledLink.current = true;
+        setRecoveryError('');
         setRecoveryReady(true);
         setCheckingLink(false);
       }
@@ -218,7 +228,7 @@ export default function ResetPasswordScreen() {
   ]);
 
   async function savePassword() {
-    if (loading) return;
+    if (loading || !recoveryReady) return;
 
     // Re-check the persisted Supabase session at the moment Update is pressed.
     // The recovery callback can be processed by the root auth listener before
@@ -236,8 +246,6 @@ export default function ResetPasswordScreen() {
       );
       return;
     }
-    if (!recoveryReady) setRecoveryReady(true);
-
     const validation = validatePasswordStrength(password);
     if (!validation.valid) {
       Alert.alert('Choose a stronger password', validation.error ?? 'Please choose a stronger password.');
@@ -254,7 +262,9 @@ export default function ResetPasswordScreen() {
       if (error) throw error;
       if (!data.user) throw new Error('Supabase did not confirm the password update.');
 
-      await supabase.auth.signOut();
+      setRecoveryReady(false);
+      handledLink.current = true;
+      await supabase.auth.signOut({ scope: 'local' });
       Alert.alert('Password updated', 'Your password has been changed. Sign in with your new password.', [
         { text: 'Continue', onPress: () => router.replace({ pathname: '/account', params: { mode: 'login' } }) },
       ]);
@@ -282,9 +292,11 @@ export default function ResetPasswordScreen() {
           <>
             {!recoveryReady ? (
               <Text style={styles.subtitle}>
-                Your recovery link has not been verified. Open the Reset Password link from your newest email on this phone.
+                {recoveryError || 'Your recovery link has not been verified. Open the Reset Password link from your newest email on this phone.'}
               </Text>
-            ) : null}
+            ) : (
+              <Text style={styles.subtitle}>Your recovery link is verified. You can now choose a new password.</Text>
+            )}
             <Text style={styles.label}>New password</Text>
             <TextInput
               style={styles.input}
@@ -315,7 +327,7 @@ export default function ResetPasswordScreen() {
             <Pressable onPress={() => setConfirmPasswordVisible((visible) => !visible)} accessibilityRole="button">
               <Text style={styles.visibilityText}>{confirmPasswordVisible ? 'Hide password' : 'Show password'}</Text>
             </Pressable>
-            <Pressable style={[styles.button, loading && styles.disabled]} onPress={() => void savePassword()} disabled={loading}>
+            <Pressable style={[styles.button, (!recoveryReady || checkingLink || loading) && styles.disabled]} onPress={() => void savePassword()} disabled={!recoveryReady || checkingLink || loading}>
               {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Update password</Text>}
             </Pressable>
           </>
