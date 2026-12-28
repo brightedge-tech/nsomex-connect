@@ -95,20 +95,20 @@ export default function ResetPasswordScreen() {
       }
 
       const recovery: RecoveryParams = {
-        ...incoming,
         ...Object.fromEntries(
           Object.entries(routeParams).filter(([, value]) => value !== undefined && value !== '')
         ),
+        // A newly delivered Linking URL must override stale router parameters.
+        ...incoming,
       };
 
       if (recovery.error || recovery.error_code || recovery.error_description) {
-        handledLink.current = true;
+        // Keep the screen able to accept a later, newly requested recovery link.
+        handledLink.current = false;
         if (active) {
+          setRecoveryReady(false);
+          setRecoveryError(recovery.error_description ?? recovery.error_code ?? recovery.error ?? 'The recovery link could not be verified. Request a new one.');
           setCheckingLink(false);
-          Alert.alert(
-            'Recovery link error',
-            recovery.error_description ?? recovery.error_code ?? recovery.error ?? 'The recovery link could not be verified. Request a new one.',
-          );
         }
         return;
       }
