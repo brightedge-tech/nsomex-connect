@@ -230,34 +230,25 @@ export default function ResetPasswordScreen() {
   async function savePassword() {
     if (loading || !recoveryReady) return;
 
-    // Re-check the persisted Supabase session at the moment Update is pressed.
-    // The recovery callback can be processed by the root auth listener before
-    // this screen's local PASSWORD_RECOVERY listener is mounted.
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) {
-      Alert.alert('Session check failed', sessionError.message);
-      return;
-    }
-    if (!sessionData.session) {
-      setRecoveryReady(false);
-      Alert.alert(
-        'Recovery session unavailable',
-        'Supabase has not saved a signed-in recovery session on this device. The password cannot be changed until the recovery callback establishes that session.',
-      );
-      return;
-    }
-    const validation = validatePasswordStrength(password);
-    if (!validation.valid) {
-      Alert.alert('Choose a stronger password', validation.error ?? 'Please choose a stronger password.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      Alert.alert('Passwords do not match', 'Enter the same password in both fields.');
-      return;
-    }
-
     setLoading(true);
     try {
+      // recoveryReady is set only after a recovery callback has been verified.
+      // Re-check the persisted session immediately before changing credentials.
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        setRecoveryReady(false);
+        throw new Error('Your recovery session has expired or is unavailable. Request a fresh Reset Password email link.');
+      }
+
+      const validation = validatePasswordStrength(password);
+      if (!validation.valid) {
+        throw new Error(validation.error ?? 'Please choose a stronger password.');
+      }
+      if (password !== confirmPassword) {
+        throw new Error('Your passwords do not match. Enter the same password in both fields.');
+      }
+
       const { data, error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
       if (!data.user) throw new Error('Supabase did not confirm the password update.');
