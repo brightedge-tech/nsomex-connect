@@ -94,13 +94,12 @@ export default function ResetPasswordScreen() {
         }
       }
 
-      const recovery: RecoveryParams = {
-        ...Object.fromEntries(
-          Object.entries(routeParams).filter(([, value]) => value !== undefined && value !== '')
-        ),
-        // A newly delivered Linking URL must override stale router parameters.
-        ...incoming,
-      };
+      const routerValues = Object.fromEntries(
+        Object.entries(routeParams).filter(([, value]) => value !== undefined && value !== '')
+      ) as RecoveryParams;
+      // When Android delivers a fresh URL, use that URL as one atomic callback.
+      // This prevents stale route parameters from a previous expired link leaking in.
+      const recovery: RecoveryParams = url ? incoming : routerValues;
 
       if (recovery.error || recovery.error_code || recovery.error_description) {
         // Keep the screen able to accept a later, newly requested recovery link.
