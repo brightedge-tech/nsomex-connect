@@ -14,7 +14,11 @@ function isRecoveryUrl(url: string) {
 export function publishRecoveryUrl(url: string) {
   if (!isRecoveryUrl(url)) return;
 
-  pendingRecoveryUrl = url;
+  if (recoveryUrlListeners.size === 0) {
+    pendingRecoveryUrl = url;
+    return;
+  }
+
   recoveryUrlListeners.forEach((listener) => listener(url));
 }
 
