@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Platform, Pres
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { validatePasswordStrength } from '../lib/auth';
+import { consumePendingRecoveryUrl, subscribeToRecoveryUrls } from '../lib/recoveryLink';
 
 type RecoveryParams = {
   code?: string;
@@ -193,10 +194,16 @@ export default function ResetPasswordScreen() {
       }
     });
 
-    const subscription = Linking.addEventListener('url', ({ url }) => {
+    // The root layout captures warm-start URLs before Expo Router mounts this
+    // screen. Subscribe first, then consume any URL queued during navigation.
+    const recoverySubscription = subscribeToRecoveryUrls((url) => {
       void handleRecoveryUrl(url);
     });
+    const pendingRecoveryUrl = consumePendingRecoveryUrl();
+    if (pendingRecoveryUrl) void handleRecoveryUrl(pendingRecoveryUrl);
 
+    // Keep a screen-level cold-start fallback in case this route is opened
+    // before the root bridge has finished reading the initial URL.
     void Linking.getInitialURL().then((url) => {
       if (!active) return;
       void handleRecoveryUrl(url);
@@ -212,7 +219,7 @@ export default function ResetPasswordScreen() {
 
     return () => {
       active = false;
-      subscription.remove();
+      recoverySubscription();
       authListener.data.subscription.unsubscribe();
     };
   }, [
