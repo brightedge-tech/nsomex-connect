@@ -7,12 +7,13 @@ import {
   useRootNavigationState,
   type Href,
 } from 'expo-router';
-import { ActivityIndicator, AppState, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { supabase } from '../lib/supabase';
+import { publishRecoveryUrl } from '../lib/recoveryLink';
 import { refreshRegisteredAndroidPushDevice } from '../lib/pushNotifications';
 import { appendQueryParams, sanitizeReturnTo } from '../lib/auth';
 import type { Language } from '../lib/translations';
@@ -95,6 +96,27 @@ function openNotificationDestination(data: Record<string, unknown>) {
     default:
       break;
   }
+}
+
+function usePasswordRecoveryLinkBridge() {
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    const receiveRecoveryUrl = (url: string | null) => {
+      if (url) publishRecoveryUrl(url);
+    };
+
+    // Register before reading the cold-start URL so neither warm nor cold
+    // Android launches can lose the recovery callback during route mounting.
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      receiveRecoveryUrl(url);
+    });
+    void Linking.getInitialURL().then(receiveRecoveryUrl).catch((error: unknown) => {
+      console.warn('Unable to read initial password recovery URL', error);
+    });
+
+    return () => subscription.remove();
+  }, []);
 }
 
 function useNotificationObserver() {
@@ -233,6 +255,7 @@ function useAuthenticationGuard() {
 }
 
 export default function RootLayout() {
+  usePasswordRecoveryLinkBridge();
   useNotificationObserver();
   useAndroidPushRegistrationSync();
   const authStatus = useAuthenticationGuard();
