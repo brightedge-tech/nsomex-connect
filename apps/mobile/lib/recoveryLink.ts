@@ -26,5 +26,7 @@ export function consumePendingRecoveryUrl() {
 
 export function subscribeToRecoveryUrls(listener: (url: string) => void) {
   recoveryUrlListeners.add(listener);
-  return () => recoveryUrlListeners.delete(listener);
+  return () => {
+    recoveryUrlListeners.delete(listener);
+  };
 }
