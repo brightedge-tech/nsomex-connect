@@ -346,6 +346,11 @@ export default function CustomerDashboardScreen() {
                 detail={copy.open}
                 onPress={() => open('/favorites')}
               />
+              <Shortcut
+                title={getTranslations(language).accountExperiences.customerOrders}
+                detail={copy.open}
+                onPress={() => open('/restaurant-orders')}
+              />
             </View>
 
             <Text style={styles.sectionTitle}>{copy.recentInquiries}</Text>

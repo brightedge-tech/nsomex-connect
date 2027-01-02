@@ -68,20 +68,27 @@ export default function ResetPasswordScreen() {
     token_hash?: string | string[];
     type?: string | string[];
   }>();
-
-  const routeParams: RecoveryParams = {
-    code: first(params.code),
-    access_token: first(params.access_token),
-    refresh_token: first(params.refresh_token),
-    error_description: first(params.error_description),
-    error: first(params.error),
-    error_code: first(params.error_code),
-    token_hash: first(params.token_hash),
-    type: first(params.type),
-  };
+  const code = first(params.code);
+  const accessToken = first(params.access_token);
+  const refreshToken = first(params.refresh_token);
+  const errorDescription = first(params.error_description);
+  const callbackError = first(params.error);
+  const errorCode = first(params.error_code);
+  const tokenHash = first(params.token_hash);
+  const recoveryType = first(params.type);
 
   useEffect(() => {
     let active = true;
+    const routeParams: RecoveryParams = {
+      code,
+      access_token: accessToken,
+      refresh_token: refreshToken,
+      error_description: errorDescription,
+      error: callbackError,
+      error_code: errorCode,
+      token_hash: tokenHash,
+      type: recoveryType,
+    };
 
     async function handleRecoveryUrl(url: string | null) {
       if (!active || handledLink.current || processingLink.current) return;
@@ -145,7 +152,7 @@ export default function ResetPasswordScreen() {
       try {
         let session = null;
 
-        if (hasTokenPair) {
+        if (hasTokenPair && recovery.access_token && recovery.refresh_token) {
           const { data, error } = await supabase.auth.setSession({
             access_token: recovery.access_token,
             refresh_token: recovery.refresh_token,
@@ -223,14 +230,14 @@ export default function ResetPasswordScreen() {
       authListener.data.subscription.unsubscribe();
     };
   }, [
-    routeParams.code,
-    routeParams.access_token,
-    routeParams.refresh_token,
-    routeParams.error_description,
-    routeParams.error,
-    routeParams.error_code,
-    routeParams.token_hash,
-    routeParams.type,
+    code,
+    accessToken,
+    refreshToken,
+    errorDescription,
+    callbackError,
+    errorCode,
+    tokenHash,
+    recoveryType,
   ]);
 
   async function savePassword() {

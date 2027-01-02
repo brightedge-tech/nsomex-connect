@@ -139,6 +139,7 @@ export default function ProviderDetailScreen() {
   const [savingFavorite, setSavingFavorite] = useState(false);
   const [savingServiceId, setSavingServiceId] = useState('');
   const [contactingInquiry, setContactingInquiry] = useState(false);
+  const [restaurantCart, setRestaurantCart] = useState<Record<string, number>>({});
   const inquiryInFlight = useRef(false);
 
   const loadProvider = useCallback(async () => {
@@ -687,6 +688,30 @@ export default function ProviderDetailScreen() {
     } as unknown as Href);
   }
 
+  function addRestaurantItem(item: MarketplaceItem) {
+    setRestaurantCart((current) => ({
+      ...current,
+      [item.id]: Math.min((current[item.id] ?? 0) + 1, 99),
+    }));
+  }
+
+  function openRestaurantCart() {
+    if (!profile) return;
+    router.push({
+      pathname: '/restaurant-checkout',
+      params: {
+        providerId: profile.provider_id,
+        cart: JSON.stringify(
+          Object.entries(restaurantCart).map(([menuItemId, quantity]) => ({
+            menuItemId,
+            quantity,
+          })),
+        ),
+        language,
+      },
+    } as unknown as Href);
+  }
+
   const dayNames = getTranslations(language).providerProfile.days;
 
   return (
@@ -859,13 +884,35 @@ export default function ProviderDetailScreen() {
                           <Text style={styles.muted}>{copy.unavailableItem}</Text>
                         ) : null}
                         {item.availability !== 'unavailable' ? (
-                          <Pressable
-                            style={styles.requestButton}
-                            onPress={() => void enquireAboutListing(item, 'restaurant')}
-                            disabled={contactingInquiry}
-                          >
-                            <Text style={styles.requestButtonText}>{copy.enquireMenuItem}</Text>
-                          </Pressable>
+                          <>
+                            {item.pricing_type === 'fixed' &&
+                            item.price !== null &&
+                            Number.isFinite(item.price) &&
+                            item.currency_code ? (
+                              <Pressable
+                                style={styles.requestButton}
+                                onPress={() => addRestaurantItem(item)}
+                                accessibilityRole="button"
+                              >
+                                <Text style={styles.requestButtonText}>
+                                  {copy.addToCart}
+                                  {restaurantCart[item.id]
+                                    ? ` (${restaurantCart[item.id]})`
+                                    : ''}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                            <Pressable
+                              style={styles.secondaryRequestButton}
+                              onPress={() => void enquireAboutListing(item, 'restaurant')}
+                              disabled={contactingInquiry}
+                              accessibilityRole="button"
+                            >
+                              <Text style={styles.secondaryRequestButtonText}>
+                                {copy.enquireMenuItem}
+                              </Text>
+                            </Pressable>
+                          </>
                         ) : null}
                       </View>
                     </View>
@@ -873,6 +920,17 @@ export default function ProviderDetailScreen() {
                 ) : (
                   <Text style={styles.muted}>{copy.noCatalogItems}</Text>
                 )}
+                {Object.keys(restaurantCart).length ? (
+                  <Pressable
+                    style={styles.requestButton}
+                    onPress={openRestaurantCart}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.requestButtonText}>
+                      {copy.viewCart} · {Object.values(restaurantCart).reduce((sum, qty) => sum + qty, 0)}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </Section>
             ) : null}
 
@@ -1267,6 +1325,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   requestButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  secondaryRequestButton: {
+    alignSelf: 'flex-start',
+    borderColor: '#16804A',
+    borderRadius: 9,
+    borderWidth: 1,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  secondaryRequestButtonText: { color: '#16804A', fontSize: 12, fontWeight: '800' },
   serviceFavoriteButton: {
     alignSelf: 'flex-start',
     marginTop: 9,

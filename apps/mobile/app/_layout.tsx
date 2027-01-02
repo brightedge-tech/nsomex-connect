@@ -82,6 +82,24 @@ function openNotificationDestination(data: Record<string, unknown>) {
         } as Href);
       }
       break;
+    case 'restaurant_orders':
+      router.push({
+        pathname: '/restaurant-orders',
+        params: {
+          language,
+          ...(isUuid(data.orderId) ? { orderId: data.orderId } : {}),
+        },
+      } as unknown as Href);
+      break;
+    case 'provider_restaurant_orders':
+      router.push({
+        pathname: '/provider/restaurant-orders',
+        params: {
+          language,
+          ...(isUuid(data.orderId) ? { orderId: data.orderId } : {}),
+        },
+      } as unknown as Href);
+      break;
     case 'provider_verification':
       if (isUuid(data.applicationId)) {
         router.push({

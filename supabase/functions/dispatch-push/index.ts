@@ -193,6 +193,7 @@ const preferenceForType: Record<string, keyof NotificationPreferences> = {
   provider_arrived: "booking_updates",
   booking_completed: "booking_updates",
   booking_status_update: "booking_updates",
+  restaurant_order_update: "booking_updates",
   new_message: "messages",
   verification_update: "verification_updates",
 };
@@ -240,6 +241,16 @@ function notificationRoute(
     return {
       route: "provider_verification",
       applicationId: notification.related_entity_id,
+      language,
+    };
+  }
+  if (
+    notification.related_entity_type === "restaurant_order" &&
+    notification.related_entity_id
+  ) {
+    return {
+      route: role === "provider" ? "provider_restaurant_orders" : "restaurant_orders",
+      orderId: notification.related_entity_id,
       language,
     };
   }

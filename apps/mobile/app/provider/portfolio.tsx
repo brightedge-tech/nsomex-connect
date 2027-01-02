@@ -148,7 +148,7 @@ export default function ProviderPortfolioScreen() {
         .slice(2)}.${extension}`;
       uploadedPath = `${provider.id}/${uniqueName}`;
 
-      await uploadImageWithProgress(
+      const mimeType = await uploadImageWithProgress(
         'provider-portfolio',
         uploadedPath,
         pickedImage,
@@ -159,7 +159,7 @@ export default function ProviderPortfolioScreen() {
       const { error: metadataError } = await supabase.from('provider_portfolio_items').insert({
         provider_id: provider.id,
         storage_path: uploadedPath,
-        mime_type: pickedImage.mimeType,
+        mime_type: mimeType,
         caption: caption.trim() || null,
         is_published: true,
       });

@@ -10,6 +10,7 @@
     "expo-dev-client": "~57.0.20",
     "expo-device": "~57.0.2",
     "expo-document-picker": "~57.0.3",
+    "expo-image-manipulator": "~57.0.23",
     "expo-image-picker": "~57.0.22",
     "expo-linking": "~57.0.13",
     "expo-location": "~57.0.24",

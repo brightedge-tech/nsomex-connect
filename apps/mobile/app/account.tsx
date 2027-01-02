@@ -19,7 +19,11 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import { supabase } from '../lib/supabase';
 import LocationMapPicker, { type ConfirmedLocation } from '../components/LocationMapPicker';
 import { unregisterCurrentAndroidPushDevice } from '../lib/pushNotifications';
-import { listManagedProviderProfiles, setActiveProviderProfileId } from '../lib/providerProfiles';
+import {
+  listManagedProviderProfiles,
+  providerDashboardPath,
+  setActiveProviderProfileId,
+} from '../lib/providerProfiles';
 import { sanitizeReturnTo, validatePasswordStrength } from '../lib/auth';
 import {
   getTranslations,
@@ -185,7 +189,7 @@ export default function AccountScreen() {
   const continueToCustomerDestination = useCallback(() => {
     const returnTo = sanitizeReturnTo(params.returnTo);
     if (returnTo) router.replace(returnTo as Href);
-    else router.replace('/');
+    else router.replace('/customer' as Href);
   }, [params.returnTo]);
 
   useEffect(() => {
@@ -322,7 +326,12 @@ export default function AccountScreen() {
           router.replace('/admin' as Href);
           return;
         }
-        if (role === 'customer') {
+        const returnTo = sanitizeReturnTo(params.returnTo);
+        if (returnTo) {
+          router.replace(returnTo as Href);
+          return;
+        }
+        if (profile?.role !== 'provider' && role === 'customer') {
           continueToCustomerDestination();
           return;
         }
@@ -341,7 +350,7 @@ export default function AccountScreen() {
         if (configuredApplication) {
           await setActiveProviderProfileId(configuredApplication.provider_id);
           router.replace({
-            pathname: '/provider/dashboard',
+            pathname: providerDashboardPath(configuredApplication.provider_type),
             params: { providerId: configuredApplication.provider_id },
           } as Href);
           return;
@@ -354,7 +363,7 @@ export default function AccountScreen() {
         } else if (providers.length) {
           await setActiveProviderProfileId(providers[0].provider_id);
           router.replace({
-            pathname: '/provider/dashboard',
+            pathname: providerDashboardPath(providers[0].provider_type),
             params: { providerId: providers[0].provider_id },
           } as Href);
         } else {
@@ -370,6 +379,7 @@ export default function AccountScreen() {
       copy.account.applicationLookupError,
       copy.account.errorTitle,
       continueToCustomerDestination,
+      params.returnTo,
       role,
     ],
   );

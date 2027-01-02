@@ -8,6 +8,8 @@ const protectedRoutePrefixes = [
   '/notifications',
   '/provider',
   '/providers',
+  '/restaurant-checkout',
+  '/restaurant-orders',
   '/reviews',
   '/services',
 ];

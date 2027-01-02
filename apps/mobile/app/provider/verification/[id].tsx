@@ -11,7 +11,14 @@ const ACCEPTED_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as co
 
 type ProviderType = 'individual' | 'business' | 'restaurant' | 'transportation';
 type DocumentType =
-  'national_id' | 'passport' | 'professional_certificate' | 'business_registration' | 'other';
+  | 'national_id'
+  | 'passport'
+  | 'professional_certificate'
+  | 'business_registration'
+  | 'driver_license'
+  | 'vehicle_registration'
+  | 'vehicle_insurance'
+  | 'other';
 
 type Application = {
   id: string;
@@ -74,7 +81,11 @@ function getRequiredDocuments(
     ];
   }
 
-  return [
+  const requirements: {
+    key: string;
+    label: string;
+    isComplete: (types: DocumentType[]) => boolean;
+  }[] = [
     {
       key: 'provider_identity',
       label: copy.providerIdentity,
@@ -82,6 +93,21 @@ function getRequiredDocuments(
         types.includes('national_id') || types.includes('passport'),
     },
   ];
+  if (providerType === 'transportation') {
+    requirements.push(
+      {
+        key: 'driver_license',
+        label: copy.documentTypes.driver_license,
+        isComplete: (types: DocumentType[]) => types.includes('driver_license'),
+      },
+      {
+        key: 'vehicle_registration',
+        label: copy.documentTypes.vehicle_registration,
+        isComplete: (types: DocumentType[]) => types.includes('vehicle_registration'),
+      },
+    );
+  }
+  return requirements;
 }
 
 export default function ProviderVerificationScreen() {
@@ -217,9 +243,16 @@ export default function ProviderVerificationScreen() {
     const requiredTypes: DocumentType[] =
       application?.provider_type === 'business'
         ? ['business_registration', 'national_id', 'passport']
+        : application?.provider_type === 'transportation'
+          ? ['national_id', 'passport', 'driver_license', 'vehicle_registration']
         : ['national_id', 'passport'];
 
-    return [...requiredTypes, 'professional_certificate', 'other'] as DocumentType[];
+    return [
+      ...requiredTypes,
+      'professional_certificate',
+      ...(application?.provider_type === 'transportation' ? ['vehicle_insurance' as const] : []),
+      'other',
+    ] as DocumentType[];
   }, [application?.provider_type]);
 
   const requiredChecks = useMemo(() => {

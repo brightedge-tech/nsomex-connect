@@ -239,7 +239,7 @@ export default function ProviderProductsScreen() {
     for (const [index, image] of pickedImages.entries()) {
       const path = uniqueImagePath(providerId, productId, image);
       setUploadProgress(0);
-      await uploadImageWithProgress(
+      const mimeType = await uploadImageWithProgress(
         'marketplace-images',
         path,
         image,
@@ -250,7 +250,7 @@ export default function ProviderProductsScreen() {
         provider_id: providerId,
         product_id: productId,
         storage_path: path,
-        mime_type: image.mimeType,
+        mime_type: mimeType,
         sort_order: Math.min(100, (imagesByProduct[productId]?.length ?? 0) + index),
       });
       if (metadataError) {

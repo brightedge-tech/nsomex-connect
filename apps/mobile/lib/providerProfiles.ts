@@ -9,6 +9,25 @@ export type ManagedProviderProfile = {
   application_id: string | null;
 };
 
+export type ProviderDashboardPath =
+  | '/provider/dashboard'
+  | '/provider/business-dashboard'
+  | '/provider/driver-dashboard'
+  | '/provider/restaurant-dashboard';
+
+export function providerDashboardPath(providerType: string): ProviderDashboardPath {
+  switch (providerType) {
+    case 'restaurant':
+      return '/provider/restaurant-dashboard';
+    case 'business':
+      return '/provider/business-dashboard';
+    case 'transportation':
+      return '/provider/driver-dashboard';
+    default:
+      return '/provider/dashboard';
+  }
+}
+
 export async function listManagedProviderProfiles(): Promise<ManagedProviderProfile[]> {
   const { data, error } = await supabase.rpc('list_my_provider_profiles');
   if (error) throw error;

@@ -26,7 +26,7 @@ type ReviewAction = 'approve' | 'reject' | 'request_documents';
 type ProviderApplication = {
   id: string;
   user_id: string;
-  provider_type: 'individual' | 'business';
+  provider_type: 'individual' | 'business' | 'restaurant' | 'transportation';
   contact_name: string;
   business_name: string | null;
   phone: string;
@@ -53,6 +53,9 @@ const DOCUMENT_TYPE_LABELS: Record<Language, Record<string, string>> = {
     passport: 'Passport',
     professional_certificate: 'Professional Certificate',
     business_registration: 'Business Registration',
+    driver_license: 'Driver’s License',
+    vehicle_registration: 'Vehicle Registration',
+    vehicle_insurance: 'Vehicle Insurance',
     other: 'Other supporting document',
   },
   fr: {
@@ -60,6 +63,9 @@ const DOCUMENT_TYPE_LABELS: Record<Language, Record<string, string>> = {
     passport: 'Passeport',
     professional_certificate: 'Certificat professionnel',
     business_registration: 'Immatriculation de l’entreprise',
+    driver_license: 'Permis de conduire',
+    vehicle_registration: 'Carte grise du véhicule',
+    vehicle_insurance: 'Assurance du véhicule',
     other: 'Autre document justificatif',
   },
 };
@@ -439,7 +445,8 @@ export default function AdminProviderVerificationDashboard() {
                 <View style={styles.applicationCopy}>
                   <Text style={styles.applicantName}>{application.contact_name}</Text>
                   <Text style={styles.applicationMeta}>
-                    {application.provider_type === 'business'
+                    {application.provider_type === 'business' ||
+                    application.provider_type === 'restaurant'
                       ? application.business_name || copy.businessName
                       : application.profession}
                   </Text>

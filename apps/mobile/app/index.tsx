@@ -18,6 +18,7 @@ import ProfileAvatar from '../components/ProfileAvatar';
 import { getTranslations, type Language } from '../lib/translations';
 import { usePersistentLanguage } from '../lib/usePersistentLanguage';
 import { HOMEPAGE_PROFESSIONALS_IMAGE } from '../lib/homepageImages';
+import { listManagedProviderProfiles, providerDashboardPath } from '../lib/providerProfiles';
 import {
   getSponsoredMarketplaceProviders,
   mergeSponsoredProviders,
@@ -166,12 +167,6 @@ function emptyParams(overrides: Partial<RPCParams> = {}): RPCParams {
     p_category_id: null,
     ...overrides,
   };
-}
-
-function firstName(value: string | null | undefined) {
-  const trimmed = value?.trim();
-  if (!trimmed) return null;
-  return trimmed.split(/\s+/)[0] ?? null;
 }
 
 function errorMessage(error: unknown, fallback: string) {
@@ -374,9 +369,11 @@ export default function MarketplaceDashboardScreen() {
   const params = useLocalSearchParams<{ language?: string | string[] }>();
   const [language, setLanguage] = usePersistentLanguage(params.language);
   const copy = getTranslations(language).dashboard;
-  const [welcomeName, setWelcomeName] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
-const [professions, setProfessions] = useState<Profession[]>([]);
+  const [dashboardPath, setDashboardPath] = useState<string>('/customer');
+  const [dashboardProviderId, setDashboardProviderId] = useState<string | null>(null);
+  const [professions, setProfessions] = useState<Profession[]>([]);
   const [popularProfessions, setPopularProfessions] = useState<Profession[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [availableProviders, setAvailableProviders] = useState<Provider[]>([]);
@@ -396,8 +393,10 @@ const [professions, setProfessions] = useState<Profession[]>([]);
   const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
   const [countryPickerVisible, setCountryPickerVisible] = useState(false);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const authRequestId = useRef(0);
 
   const loadDashboard = useCallback(async () => {
+    const requestId = ++authRequestId.current;
     setLoading(true);
     setError('');
     setSponsoredLoadError('');
@@ -408,12 +407,18 @@ const [professions, setProfessions] = useState<Profession[]>([]);
       if (sessionError) throw sessionError;
       const user = sessionResult.session?.user ?? null;
       const userId = user?.id ?? null;
+      if (!user) {
+        setSignedIn(false);
+        setIsAdmin(false);
+        setDashboardPath('/customer');
+        setDashboardProviderId(null);
+      }
       const [profileResult, categoryResult, professionResult, providerResult, availableResult] =
         await Promise.all([
           userId
             ? supabase
                 .from('profiles')
-                .select('display_name, first_name, avatar_url, role')
+                .select('role')
                 .eq('user_id', userId)
                 .maybeSingle()
             : Promise.resolve({ data: null, error: null }),
@@ -447,20 +452,30 @@ const [professions, setProfessions] = useState<Profession[]>([]);
       if (professionResult.error) throw professionResult.error;
       if (providerResult.error) throw providerResult.error;
       if (availableResult.error) throw availableResult.error;
+      if (requestId !== authRequestId.current) return;
       const profile = profileResult.data as {
-        display_name?: string | null;
-        first_name?: string | null;
-        avatar_url?: string | null;
         role?: string | null;
       } | null;
+      setSignedIn(Boolean(user));
       setIsAdmin(profile?.role === 'admin');
-      setWelcomeName(
-        firstName(profile?.display_name) ??
-          firstName(profile?.first_name) ??
-          firstName(user?.user_metadata?.first_name) ??
-          firstName(user?.user_metadata?.full_name),
-      );
-const categoryIds = new Set(
+      if (profile?.role === 'admin') {
+        setDashboardPath('/admin');
+        setDashboardProviderId(null);
+      } else if (profile?.role === 'provider') {
+        const managedProviders = await listManagedProviderProfiles();
+        if (requestId !== authRequestId.current) return;
+        const activeProvider = managedProviders[0];
+        setDashboardPath(
+          activeProvider
+            ? providerDashboardPath(activeProvider.provider_type)
+            : '/provider/register',
+        );
+        setDashboardProviderId(activeProvider?.provider_id ?? null);
+      } else {
+        setDashboardPath('/customer');
+        setDashboardProviderId(null);
+      }
+      const categoryIds = new Set(
         ((categoryResult.data ?? []) as { id: string }[]).map((category) => category.id),
       );
       const activeProfessions = ((professionResult.data ?? []) as Profession[])
@@ -509,9 +524,11 @@ const categoryIds = new Set(
       setProviders(mergeSponsoredProviders(sponsoredBusinesses, visibleProviders, 20));
       setAvailableProviders(mergeSponsoredProviders(sponsoredProfessionals, visibleAvailable, 20));
     } catch (reason) {
-      setError(errorMessage(reason, copy.loadError));
+      if (requestId === authRequestId.current) {
+        setError(errorMessage(reason, copy.loadError));
+      }
     } finally {
-      setLoading(false);
+      if (requestId === authRequestId.current) setLoading(false);
     }
   }, [copy.loadError, copy.sponsoredLoadError, language]);
 
@@ -672,6 +689,21 @@ const categoryIds = new Set(
     }, [loadDashboard, loadHomepageContent, loadProductFeed]),
   );
 
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session || !session.user.email_confirmed_at) {
+        authRequestId.current += 1;
+        setSignedIn(false);
+        setIsAdmin(false);
+        setDashboardPath('/customer');
+        setDashboardProviderId(null);
+        return;
+      }
+      setTimeout(() => void loadDashboard(), 0);
+    });
+    return () => data.subscription.unsubscribe();
+  }, [loadDashboard]);
+
   function handleSearchChange(value: string) {
     setSearchQuery(value);
     if (value.trim().length < 2) {
@@ -773,6 +805,17 @@ const categoryIds = new Set(
     router.push({ pathname, params: { language } } as unknown as Href);
   }
 
+  function openAccountDashboard() {
+    router.push({
+      pathname: dashboardPath,
+      params: { language, ...(dashboardProviderId ? { providerId: dashboardProviderId } : {}) },
+    } as unknown as Href);
+  }
+
+  function openSignIn() {
+    router.push({ pathname: '/account', params: { mode: 'login', language } } as Href);
+  }
+
   function openSection(section: SectionKey) {
     openRoute(SECTION_PATHS[section]);
   }
@@ -815,28 +858,55 @@ const categoryIds = new Set(
               </Pressable>
             ))}
           </View>
-          {isAdmin ? (
+          {signedIn ? (
             <Pressable
               style={styles.headerCreateAccount}
-              onPress={() => openRoute('/admin')}
+              onPress={openAccountDashboard}
               accessibilityRole="button"
-              accessibilityLabel={language === 'fr' ? 'Tableau de bord administrateur' : 'Admin Dashboard'}
+              accessibilityLabel={
+                isAdmin
+                  ? language === 'fr'
+                    ? 'Tableau de bord administrateur'
+                    : 'Admin Dashboard'
+                  : language === 'fr'
+                    ? 'Mon espace'
+                    : 'My dashboard'
+              }
             >
               <Text style={styles.headerCreateAccountText}>
-                {language === 'fr' ? 'Administration' : 'Admin'}
+                {isAdmin
+                  ? language === 'fr'
+                    ? 'Administration'
+                    : 'Admin'
+                  : language === 'fr'
+                    ? 'Mon espace'
+                    : 'My dashboard'}
               </Text>
             </Pressable>
-          ) : null}
-          <Pressable
-            style={styles.headerCreateAccount}
-            onPress={() => openRoute('/join')}
-            accessibilityRole="button"
-            accessibilityLabel={welcomeName ? `${welcomeName}, create account` : language === 'fr' ? 'Créer un compte' : 'Create account'}
-          >
-            <Text style={styles.headerCreateAccountText}>
-              {language === 'fr' ? 'Créer un compte' : 'Create Account'}
-            </Text>
-          </Pressable>
+          ) : (
+            <>
+              <Pressable
+                style={styles.headerCreateAccount}
+                onPress={openSignIn}
+                accessibilityRole="button"
+                accessibilityLabel={language === 'fr' ? 'Se connecter' : 'Sign in'}
+              >
+                <Text style={styles.headerCreateAccountText}>
+                  {language === 'fr' ? 'Se connecter' : 'Sign In'}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.headerCreateAccount}
+                onPress={() => openRoute('/join')}
+                accessibilityRole="button"
+                accessibilityLabel={language === 'fr' ? 'Créer un compte' : 'Create account'}
+              >
+                <Text style={styles.headerCreateAccountText}>
+                  {language === 'fr' ? 'Créer un compte' : 'Create Account'}
+                </Text>
+              </Pressable>
+            </>
+          )}
         </View>
       </View>
 
@@ -1261,10 +1331,14 @@ const categoryIds = new Set(
 
             <View style={styles.joinSection}>
               <Image
-                source={{ uri: HOMEPAGE_PROFESSIONALS_IMAGE }}
+                source={HOMEPAGE_PROFESSIONALS_IMAGE}
                 style={styles.joinPeopleImage}
                 resizeMode="cover"
-                accessibilityLabel="Four NSOMEX Connect professionals: a Black woman, a chef, a Black construction worker and a Black male business professional"
+                accessibilityLabel={
+                  language === 'fr'
+                    ? 'Quatre professionnels d’origines diverses dans un bureau moderne'
+                    : 'Four diverse professionals in a modern office'
+                }
               />
               <View style={styles.joinSectionCopy}>
                 <Text style={styles.joinSectionTitle}>

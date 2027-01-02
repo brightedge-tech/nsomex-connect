@@ -1,13 +1,23 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { router, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import {
   listManagedProviderProfiles,
+  providerDashboardPath,
   setActiveProviderProfileId,
   type ManagedProviderProfile,
 } from '../../lib/providerProfiles';
 import { getTranslations } from '../../lib/translations';
+import ProfileAvatar from '../../components/ProfileAvatar';
 import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 
 type Summary = {
@@ -23,6 +33,9 @@ type ProviderInfo = {
   provider_id: string;
   provider_type: string;
   name: string;
+  description: string | null;
+  avatar_url: string | null;
+  cover_url: string | null;
   verification_status: string;
   publication_status: string;
   active_services: number;
@@ -98,42 +111,54 @@ export default function ProviderDashboardScreen() {
           hoursCountResult,
           accessResult,
           reviewsResult,
-        ] =
-          await Promise.all([
-            supabase
-              .from('notifications')
-              .select('id, title, message, created_at')
-              .eq('user_id', userResult.user.id)
-              .order('created_at', { ascending: false })
-              .limit(8),
-            supabase
-              .from('provider_services')
-              .select('id', { count: 'exact', head: true })
-              .eq('provider_id', providerProfile.provider_id)
-              .eq('is_active', true),
-            supabase
-              .from('provider_service_areas')
-              .select('id', { count: 'exact', head: true })
-              .eq('provider_id', providerProfile.provider_id),
-            supabase
-              .from('provider_availability')
-              .select('id', { count: 'exact', head: true })
-              .eq('provider_id', providerProfile.provider_id)
-              .eq('is_available', true),
-            supabase.rpc('get_my_provider_marketplace_access', {
-              p_provider_id: providerProfile.provider_id,
-            }),
-            supabase
-              .from('provider_public_reviews')
-              .select('rating')
-              .eq('provider_id', providerProfile.provider_id)
-              .limit(500),
-          ]);
+          storefrontResult,
+        ] = await Promise.all([
+          supabase
+            .from('notifications')
+            .select('id, title, message, created_at')
+            .eq('user_id', userResult.user.id)
+            .order('created_at', { ascending: false })
+            .limit(8),
+          supabase
+            .from('provider_services')
+            .select('id', { count: 'exact', head: true })
+            .eq('provider_id', providerProfile.provider_id)
+            .eq('is_active', true),
+          supabase
+            .from('provider_service_areas')
+            .select('id', { count: 'exact', head: true })
+            .eq('provider_id', providerProfile.provider_id),
+          supabase
+            .from('provider_availability')
+            .select('id', { count: 'exact', head: true })
+            .eq('provider_id', providerProfile.provider_id)
+            .eq('is_available', true),
+          supabase.rpc('get_my_provider_marketplace_access', {
+            p_provider_id: providerProfile.provider_id,
+          }),
+          supabase
+            .from('provider_public_reviews')
+            .select('rating')
+            .eq('provider_id', providerProfile.provider_id)
+            .limit(500),
+          supabase
+            .from('provider_storefronts')
+            .select('cover_image_path')
+            .eq('provider_id', providerProfile.provider_id)
+            .maybeSingle(),
+        ]);
         if (notificationResult.error) throw notificationResult.error;
         if (serviceCountResult.error) throw serviceCountResult.error;
         if (areaCountResult.error) throw areaCountResult.error;
         if (hoursCountResult.error) throw hoursCountResult.error;
         if (reviewsResult.error) throw reviewsResult.error;
+        if (storefrontResult.error) throw storefrontResult.error;
+        const coverResult = storefrontResult.data?.cover_image_path
+          ? await supabase.storage
+              .from('marketplace-images')
+              .createSignedUrl(storefrontResult.data.cover_image_path, 15 * 60)
+          : { data: null, error: null };
+        if (coverResult.error) throw coverResult.error;
         if (accessResult.error) {
           setMarketplaceAccess(null);
           setMarketplaceAccessError(copy.accessUnavailable);
@@ -179,6 +204,9 @@ export default function ProviderDashboardScreen() {
             profile.first_name ||
             userResult.user.phone ||
             '',
+          description: providerDetails.description,
+          avatar_url: profile.avatar_url,
+          cover_url: coverResult.data?.signedUrl ?? null,
           verification_status: providerProfile.verification_status,
           publication_status: providerProfile.publication_status,
           active_services: activeServices,
@@ -227,7 +255,17 @@ export default function ProviderDashboardScreen() {
 
   async function selectProviderProfile(providerId: string) {
     try {
+      const selectedProvider = providerProfiles.find((item) => item.provider_id === providerId);
+      if (!selectedProvider) throw new Error(copy.dashboardError);
       await setActiveProviderProfileId(providerId);
+      const destination = providerDashboardPath(selectedProvider.provider_type);
+      if (destination !== '/provider/dashboard') {
+        router.replace({
+          pathname: destination,
+          params: { language, providerId },
+        } as unknown as Href);
+        return;
+      }
       await loadDashboard(providerId);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : copy.dashboardError);
@@ -302,55 +340,79 @@ export default function ProviderDashboardScreen() {
             {provider ? (
               <>
                 <View style={styles.welcomeCard}>
-                <Text style={styles.welcomeTitle}>
-                  {copy.welcome.replace('{name}', provider.name)}
-                </Text>
-                <Text style={styles.welcomeStatus}>
-                  {copy.verificationStatus}:{' '}
-                  {copy.providerStatuses[
-                    provider.verification_status as keyof typeof copy.providerStatuses
-                  ] ?? provider.verification_status}
-                </Text>
-                <Text style={styles.welcomeStatus}>
-                  {copy.publicationStatus}: {provider.publication_status}
-                </Text>
-                <Text style={styles.completion}>
-                  {copy.profileCompletion.replace('{percent}', String(provider.profile_completion))}
-                </Text>
-                <View style={styles.ratingRow}>
-                  <Text style={styles.ratingStars}>
-                    {provider.average_rating === null
-                      ? '☆☆☆☆☆'
-                      : '★'.repeat(Math.round(provider.average_rating)) +
-                        '☆'.repeat(5 - Math.round(provider.average_rating))}
+                  {provider.cover_url ? (
+                    <Image
+                      source={{ uri: provider.cover_url }}
+                      style={styles.profileCover}
+                      accessibilityLabel={copy.dashboardTitle}
+                    />
+                  ) : null}
+                  <View style={styles.providerIdentity}>
+                    <ProfileAvatar uri={provider.avatar_url} name={provider.name} size={64} />
+                    <View style={styles.providerIdentityText}>
+                      <Text style={styles.welcomeTitle}>
+                        {copy.welcome.replace('{name}', provider.name)}
+                      </Text>
+                      {provider.description ? (
+                        <Text style={styles.providerDescription} numberOfLines={3}>
+                          {provider.description}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                  <Text style={styles.welcomeStatus}>
+                    {copy.verificationStatus}:{' '}
+                    {copy.providerStatuses[
+                      provider.verification_status as keyof typeof copy.providerStatuses
+                    ] ?? provider.verification_status}
                   </Text>
-                  <Text style={styles.ratingText}>
-                    {provider.average_rating === null
-                      ? 'No customer ratings yet'
-                      : provider.average_rating.toFixed(1) + ' / 5 · ' + provider.review_count + ' ' +
-                        (provider.review_count === 1 ? 'review' : 'reviews')}
+                  <Text style={styles.welcomeStatus}>
+                    {copy.publicationStatus}: {provider.publication_status}
                   </Text>
+                  <Text style={styles.completion}>
+                    {copy.profileCompletion.replace(
+                      '{percent}',
+                      String(provider.profile_completion),
+                    )}
+                  </Text>
+                  <View style={styles.ratingRow}>
+                    <Text style={styles.ratingStars}>
+                      {provider.average_rating === null
+                        ? '☆☆☆☆☆'
+                        : '★'.repeat(Math.round(provider.average_rating)) +
+                          '☆'.repeat(5 - Math.round(provider.average_rating))}
+                    </Text>
+                    <Text style={styles.ratingText}>
+                      {provider.average_rating === null
+                        ? 'No customer ratings yet'
+                        : provider.average_rating.toFixed(1) +
+                          ' / 5 · ' +
+                          provider.review_count +
+                          ' ' +
+                          (provider.review_count === 1 ? 'review' : 'reviews')}
+                    </Text>
+                  </View>
                 </View>
-              </View>
-              {provider.verification_status !== 'verified' &&
-              providerProfiles.find((item) => item.provider_id === provider.provider_id)?.application_id ? (
-                <Pressable
-                  style={styles.verificationButton}
-                  onPress={() => {
-                    const applicationId = providerProfiles.find(
-                      (item) => item.provider_id === provider.provider_id,
-                    )?.application_id;
-                    if (applicationId) {
-                      router.push({
-                        pathname: '/provider/verification/[id]',
-                        params: { id: applicationId, language },
-                      } as Href);
-                    }
-                  }}
-                >
-                  <Text style={styles.verificationButtonText}>Continue verification</Text>
-                </Pressable>
-              ) : null}
+                {provider.verification_status !== 'verified' &&
+                providerProfiles.find((item) => item.provider_id === provider.provider_id)
+                  ?.application_id ? (
+                  <Pressable
+                    style={styles.verificationButton}
+                    onPress={() => {
+                      const applicationId = providerProfiles.find(
+                        (item) => item.provider_id === provider.provider_id,
+                      )?.application_id;
+                      if (applicationId) {
+                        router.push({
+                          pathname: '/provider/verification/[id]',
+                          params: { id: applicationId, language },
+                        } as Href);
+                      }
+                    }}
+                  >
+                    <Text style={styles.verificationButtonText}>Continue verification</Text>
+                  </Pressable>
+                ) : null}
               </>
             ) : null}
             {marketplaceAccess?.free_launch_active ? (
@@ -533,6 +595,10 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 14,
   },
+  profileCover: { width: '100%', height: 140, borderRadius: 10, marginBottom: 12 },
+  providerIdentity: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  providerIdentityText: { flex: 1 },
+  providerDescription: { color: '#536358', fontSize: 12, lineHeight: 18, marginTop: 4 },
   freeLaunchCard: {
     backgroundColor: '#E6F5F2',
     borderRadius: 14,
@@ -558,10 +624,25 @@ const styles = StyleSheet.create({
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
   ratingStars: { color: '#D18B16', fontSize: 17, fontWeight: '900', letterSpacing: 1 },
   ratingText: { color: '#526358', fontSize: 11, fontWeight: '700', flexShrink: 1 },
-  verificationButton: { marginTop: 12, paddingVertical: 11, paddingHorizontal: 13, borderRadius: 10, backgroundColor: '#FFF4E5', alignSelf: 'flex-start' },
+  verificationButton: {
+    marginTop: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 13,
+    borderRadius: 10,
+    backgroundColor: '#FFF4E5',
+    alignSelf: 'flex-start',
+  },
   verificationButtonText: { color: '#8A5200', fontSize: 12, fontWeight: '900' },
   quickActions: { flexDirection: 'row', gap: 10, marginBottom: 15 },
-  quickActionCard: { flex: 1, minHeight: 112, padding: 13, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0' },
+  quickActionCard: {
+    flex: 1,
+    minHeight: 112,
+    padding: 13,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
+  },
   quickActionIcon: { color: '#16804A', fontSize: 24, fontWeight: '900' },
   quickActionTitle: { color: '#15251A', fontSize: 13, fontWeight: '900', marginTop: 7 },
   quickActionHint: { color: '#68776D', fontSize: 10, lineHeight: 15, marginTop: 4 },
