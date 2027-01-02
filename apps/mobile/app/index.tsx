@@ -254,14 +254,6 @@ function ProviderCard({
   );
 }
 
-function EmptyState({ title, hint }: { title: string; hint?: string }) {
-  return (
-    <View style={styles.emptyCard}>
-      <Text style={styles.emptyTitle}>{title}</Text>
-      {hint ? <Text style={styles.emptyHint}>{hint}</Text> : null}
-    </View>
-  );
-}
 
 function SectionHeader({
   title,
@@ -782,17 +774,6 @@ export default function MarketplaceDashboardScreen() {
     openProvider(provider.provider_id);
   }
 
-  function openProviders(search?: string, professionId?: string, providerType?: string) {
-    router.push({
-      pathname: '/providers',
-      params: {
-        language,
-        ...(search ? { search } : {}),
-        ...(professionId ? { professionId } : {}),
-        ...(providerType ? { providerType } : {}),
-      },
-    } as Href);
-  }
 
   function openProfession(profession: Profession) {
     router.push({
@@ -833,10 +814,6 @@ export default function MarketplaceDashboardScreen() {
   const serviceCategoryCards = popularProfessions.length
     ? popularProfessions
     : SERVICE_CATEGORY_FALLBACK;
-  const heroBanner = homepageContent?.banners[0] ?? null;
-  const heroImageUrl = heroBanner?.image_path
-    ? supabase.storage.from('admin-public-media').getPublicUrl(heroBanner.image_path).data.publicUrl
-    : null;
 
   return (
     <View style={styles.container}>
@@ -1155,7 +1132,7 @@ export default function MarketplaceDashboardScreen() {
           </View>
         ) : (
           <>
-            {homepageContent?.banners.filter((banner) => banner.id !== heroBanner?.id).map((banner) => {
+            {homepageContent?.banners.map((banner) => {
               const imageUrl = banner.image_path
                 ? supabase.storage
                     .from('admin-public-media')
