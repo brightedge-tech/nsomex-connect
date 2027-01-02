@@ -3,7 +3,11 @@ import { Image, Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import {
   ProviderWorkspaceShell,
+  WorkspaceEmptyState,
   WorkspaceAction,
+  WorkspaceMetric,
+  WorkspaceSectionHeading,
+  WorkspaceStatusBadge,
   workspaceStyles,
 } from '../../components/ProviderWorkspaceShell';
 import { supabase } from '../../lib/supabase';
@@ -15,11 +19,13 @@ import { usePersistentLanguage } from '../../lib/usePersistentLanguage';
 type RestaurantSummary = {
   id: string;
   name: string;
+  verificationStatus: string;
   publicationStatus: string;
   availabilityStatus: 'available' | 'unavailable' | 'busy';
   menuCount: number;
   availableItemCount: number;
   activeOrderCount: number;
+  incomingOrderCount: number;
   completedOrderCount: number;
   salesByCurrency: string[];
   address: string | null;
@@ -67,13 +73,14 @@ export default function RestaurantDashboardScreen() {
         menuResult,
         availableMenuResult,
         orderResult,
+        incomingOrderResult,
         salesResult,
         portfolioResult,
         availabilityResult,
       ] = await Promise.all([
         supabase
           .from('provider_profiles')
-          .select('professional_name, availability_status')
+          .select('professional_name, availability_status, verification_status')
           .eq('id', providerId)
           .single(),
         supabase
@@ -99,6 +106,11 @@ export default function RestaurantDashboardScreen() {
           .select('id', { count: 'exact', head: true })
           .eq('provider_id', providerId)
           .in('status', ['received', 'accepted', 'preparing', 'ready']),
+        supabase
+          .from('restaurant_orders')
+          .select('id', { count: 'exact', head: true })
+          .eq('provider_id', providerId)
+          .eq('status', 'received'),
         supabase.rpc('get_my_restaurant_sales_summary', { p_provider_id: providerId }),
         supabase
           .from('provider_portfolio_items')
@@ -117,13 +129,13 @@ export default function RestaurantDashboardScreen() {
       if (storefrontResult.error) throw storefrontResult.error;
       if (menuResult.error) throw menuResult.error;
       if (availableMenuResult.error) throw availableMenuResult.error;
-      if (portfolioResult.error) throw portfolioResult.error;
-      if (availabilityResult.error) throw availabilityResult.error;
-      const ordersEnabled = !orderResult.error;
+      const ordersEnabled = !orderResult.error && !incomingOrderResult.error;
       const salesSummaryEnabled = !salesResult.error;
-      for (const orderError of [orderResult.error, salesResult.error]) {
+      for (const orderError of [orderResult.error, incomingOrderResult.error, salesResult.error]) {
         if (orderError && !isRestaurantOrderSchemaMissing(orderError)) throw orderError;
       }
+      if (portfolioResult.error) throw portfolioResult.error;
+      if (availabilityResult.error) throw availabilityResult.error;
       if (storefrontResult.data.provider_type !== 'restaurant') {
         throw new Error(copy.loadError);
       }
@@ -164,11 +176,13 @@ export default function RestaurantDashboardScreen() {
       setRestaurant({
         id: providerId,
         name: profileResult.data.professional_name,
+        verificationStatus: profileResult.data.verification_status,
         publicationStatus: storefrontResult.data.publication_status,
         availabilityStatus: profileResult.data.availability_status,
         menuCount: menuResult.count ?? 0,
         availableItemCount: availableMenuResult.count ?? 0,
         activeOrderCount: orderResult.count ?? 0,
+        incomingOrderCount: incomingOrderResult.count ?? 0,
         completedOrderCount: salesSummaryEnabled
           ? salesSummary.reduce((count, row) => count + Number(row.completed_orders), 0)
           : 0,
@@ -240,6 +254,21 @@ export default function RestaurantDashboardScreen() {
 
   const acceptingOrders = restaurant?.availabilityStatus === 'available';
   const days = getTranslations(language).providerProfile.days;
+  const verificationLabels = {
+    verified: copy.verified,
+    pending: copy.pending,
+    under_review: copy.underReview,
+    rejected: copy.rejectedStatus,
+    suspended: copy.suspendedStatus,
+  };
+  const publicationLabels = { draft: copy.draft, published: copy.published };
+  const availabilityLabel = restaurant
+    ? restaurant.availabilityStatus === 'available'
+      ? copy.restaurantAcceptingOrders
+      : restaurant.availabilityStatus === 'busy'
+        ? copy.restaurantBusy
+        : copy.restaurantNotAcceptingOrders
+    : '';
 
   return (
     <ProviderWorkspaceShell
@@ -251,142 +280,234 @@ export default function RestaurantDashboardScreen() {
       error={error}
       onRetry={() => void loadDashboard()}
     >
-      {restaurant ? (
+      {restaurant && !loading && !error ? (
         <>
-          <View style={workspaceStyles.card}>
+          <View style={[workspaceStyles.card, styles.hero]}>
             {restaurant.coverUrl ? (
               <Image
                 source={{ uri: restaurant.coverUrl }}
                 style={styles.cover}
                 accessibilityLabel={copy.restaurantTitle}
               />
-            ) : null}
-            {restaurant.logoUrl ? (
-              <Image
-                source={{ uri: restaurant.logoUrl }}
-                style={styles.logo}
-                accessibilityLabel={copy.restaurantTitle}
+            ) : (
+              <View style={styles.coverPlaceholder}>
+                <Text style={styles.coverInitial}>{restaurant.name.slice(0, 1).toUpperCase()}</Text>
+              </View>
+            )}
+            <View style={styles.identity}>
+              {restaurant.logoUrl ? (
+                <Image
+                  source={{ uri: restaurant.logoUrl }}
+                  style={styles.logo}
+                  accessibilityLabel={copy.restaurantTitle}
+                />
+              ) : (
+                <View style={styles.logoPlaceholder}>
+                  <Text style={styles.logoInitial}>
+                    {restaurant.name.slice(0, 1).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.identityCopy}>
+                <Text style={workspaceStyles.cardTitle}>{restaurant.name}</Text>
+                {restaurant.category ? (
+                  <Text style={workspaceStyles.body}>{restaurant.category}</Text>
+                ) : null}
+              </View>
+            </View>
+            <View style={styles.badges}>
+              <WorkspaceStatusBadge
+                label={
+                  `${copy.restaurantVerification}: ` +
+                  (verificationLabels[
+                    restaurant.verificationStatus as keyof typeof verificationLabels
+                  ] ?? restaurant.verificationStatus)
+                }
+                tone={restaurant.verificationStatus === 'verified' ? 'success' : 'warning'}
               />
-            ) : null}
-            <Text style={workspaceStyles.cardTitle}>{restaurant.name}</Text>
+              <WorkspaceStatusBadge
+                label={availabilityLabel}
+                tone={
+                  restaurant.availabilityStatus === 'available'
+                    ? 'success'
+                    : restaurant.availabilityStatus === 'busy'
+                      ? 'warning'
+                      : 'neutral'
+                }
+              />
+              <WorkspaceStatusBadge
+                label={
+                  publicationLabels[
+                    restaurant.publicationStatus as keyof typeof publicationLabels
+                  ] ?? restaurant.publicationStatus
+                }
+                tone={restaurant.publicationStatus === 'published' ? 'success' : 'neutral'}
+              />
+            </View>
             {restaurant.address ? (
               <Text style={workspaceStyles.body}>
                 {copy.restaurantAddress}: {restaurant.address}
               </Text>
             ) : null}
-            {restaurant.category ? (
-              <Text style={workspaceStyles.body}>
-                {copy.restaurantCategory}: {restaurant.category}
-              </Text>
-            ) : null}
-            <Text style={workspaceStyles.statusText}>{copy.restaurantHours}</Text>
-            {restaurant.operatingHours.length ? (
-              restaurant.operatingHours.map((hour) => (
-                <Text key={hour.id} style={workspaceStyles.body}>
-                  {days[hour.day_of_week]} · {hour.start_time.slice(0, 5)}–
-                  {hour.end_time.slice(0, 5)}
-                  {!hour.is_available ? ` · ${copy.unavailable}` : ''}
-                </Text>
-              ))
-            ) : (
-              <Text style={workspaceStyles.body}>{copy.restaurantNoHours}</Text>
-            )}
-            <Text style={workspaceStyles.statusText}>
-              {language === 'fr' ? 'Vitrine : ' : 'Storefront: '}
-              {restaurant.publicationStatus === 'published'
-                ? copy.published
-                : restaurant.publicationStatus === 'draft'
-                  ? copy.draft
-                  : restaurant.publicationStatus}
-            </Text>
-            <Text style={workspaceStyles.statusText}>
-              {acceptingOrders
-                ? copy.restaurantAcceptingOrders
-                : restaurant.availabilityStatus === 'busy'
-                  ? copy.restaurantBusy
-                  : copy.restaurantNotAcceptingOrders}
-            </Text>
             <Pressable
-              style={workspaceStyles.primaryButton}
+              style={[
+                workspaceStyles.primaryButton,
+                styles.availabilityButton,
+                !acceptingOrders && styles.availabilityButtonPaused,
+              ]}
               onPress={() => void toggleAvailability()}
               disabled={savingAvailability}
               accessibilityRole="button"
+              accessibilityLabel={
+                acceptingOrders ? copy.restaurantGoOffline : copy.restaurantGoOnline
+              }
             >
               <Text style={workspaceStyles.primaryButtonText}>
                 {savingAvailability
-                  ? language === 'fr'
-                    ? 'Mise à jour…'
-                    : 'Updating…'
+                  ? copy.loading
                   : acceptingOrders
                     ? copy.restaurantGoOffline
                     : copy.restaurantGoOnline}
               </Text>
             </Pressable>
             {notice ? <Text style={workspaceStyles.body}>{notice}</Text> : null}
+          </View>
+
+          <View style={[workspaceStyles.card, styles.incomingCard]}>
+            <WorkspaceSectionHeading
+              title={copy.restaurantIncomingOrders}
+              subtitle={copy.restaurantQueueHint}
+            />
+            {restaurant.ordersEnabled ? (
+              <WorkspaceMetric
+                label={copy.restaurantOrders}
+                value={restaurant.incomingOrderCount}
+                tone={restaurant.incomingOrderCount ? 'warning' : 'default'}
+              />
+            ) : (
+              <View style={workspaceStyles.warningCard}>
+                <Text style={workspaceStyles.warningText}>{copy.restaurantMigrationRequired}</Text>
+              </View>
+            )}
+            <WorkspaceAction
+              icon="↗"
+              title={copy.restaurantOrders}
+              detail={copy.restaurantQueueHint}
+              badge={
+                restaurant.ordersEnabled && restaurant.incomingOrderCount
+                  ? String(restaurant.incomingOrderCount)
+                  : undefined
+              }
+              highlighted={restaurant.ordersEnabled && restaurant.incomingOrderCount > 0}
+              onPress={() => open('/provider/restaurant-orders')}
+            />
+          </View>
+
+          <View style={workspaceStyles.card}>
+            <WorkspaceSectionHeading title={copy.restaurantOperations} />
             <View style={workspaceStyles.metrics}>
-              <Metric label={copy.restaurantMenu} value={restaurant.menuCount} />
-              <Metric label={copy.available} value={restaurant.availableItemCount} />
+              <WorkspaceMetric label={copy.restaurantMenu} value={restaurant.menuCount} />
+              <WorkspaceMetric label={copy.available} value={restaurant.availableItemCount} />
               {restaurant.ordersEnabled ? (
                 <>
-                  <Metric label={copy.restaurantOrders} value={restaurant.activeOrderCount} />
+                  <WorkspaceMetric
+                    label={copy.restaurantActiveOrders}
+                    value={restaurant.activeOrderCount}
+                  />
                   {restaurant.salesSummaryEnabled ? (
-                    <>
-                      <Metric
-                        label={copy.restaurantCompletedOrders}
-                        value={restaurant.completedOrderCount}
-                      />
-                      <Metric
-                        label={copy.restaurantSales}
-                        value={
-                          restaurant.salesByCurrency.length
-                            ? restaurant.salesByCurrency.join('\n')
-                            : copy.restaurantNoSales
-                        }
-                      />
-                    </>
+                    <WorkspaceMetric
+                      label={copy.restaurantCompletedOrders}
+                      value={restaurant.completedOrderCount}
+                    />
                   ) : null}
                 </>
               ) : null}
             </View>
+            {restaurant.salesSummaryEnabled ? (
+              <View style={styles.salesCard}>
+                <Text style={styles.salesTitle}>{copy.restaurantSales}</Text>
+                <Text style={styles.salesValue}>
+                  {restaurant.salesByCurrency.length
+                    ? restaurant.salesByCurrency.join('\n')
+                    : copy.restaurantNoSales}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={workspaceStyles.card}>
+            <WorkspaceSectionHeading title={copy.restaurantHours} />
+            {restaurant.operatingHours.length ? (
+              restaurant.operatingHours.map((hour) => (
+                <View key={hour.id} style={styles.hourRow}>
+                  <Text style={styles.hourDay}>{days[hour.day_of_week]}</Text>
+                  <Text style={styles.hourTime}>
+                    {hour.start_time.slice(0, 5)}–{hour.end_time.slice(0, 5)}
+                  </Text>
+                  {!hour.is_available ? (
+                    <Text style={styles.hourUnavailable}>{copy.unavailable}</Text>
+                  ) : null}
+                </View>
+              ))
+            ) : (
+              <WorkspaceEmptyState message={copy.restaurantNoHours} />
+            )}
+          </View>
+
+          <View style={workspaceStyles.card}>
+            <WorkspaceSectionHeading title={copy.restaurantGallery} />
             {restaurant.galleryUrls.length ? (
               <View style={styles.gallery}>
                 {restaurant.galleryUrls.map((uri) => (
                   <Image key={uri} source={{ uri }} style={styles.galleryImage} />
                 ))}
               </View>
-            ) : null}
+            ) : (
+              <WorkspaceEmptyState message={copy.restaurantNoGallery} />
+            )}
           </View>
+
           <View style={workspaceStyles.card}>
-            <Text style={workspaceStyles.cardTitle}>
-              {language === 'fr' ? 'Gérer votre restaurant' : 'Manage your restaurant'}
-            </Text>
+            <WorkspaceSectionHeading title={copy.restaurantOperations} />
             <View style={workspaceStyles.actions}>
               <WorkspaceAction
+                icon="◉"
                 title={copy.restaurantProfile}
                 detail={copy.open}
                 onPress={() => open('/provider/storefront')}
               />
               <WorkspaceAction
+                icon="▤"
                 title={copy.restaurantMenu}
                 detail={copy.open}
                 onPress={() => open('/provider/menu')}
               />
               <WorkspaceAction
+                icon="↗"
                 title={copy.restaurantOrders}
-                detail={copy.open}
+                detail={copy.restaurantQueueHint}
+                badge={
+                  restaurant.ordersEnabled && restaurant.incomingOrderCount
+                    ? String(restaurant.incomingOrderCount)
+                    : undefined
+                }
+                highlighted={restaurant.ordersEnabled && restaurant.incomingOrderCount > 0}
                 onPress={() => open('/provider/restaurant-orders')}
               />
               <WorkspaceAction
+                icon="◷"
                 title={copy.restaurantAvailability}
                 detail={copy.open}
                 onPress={() => open('/provider/profile')}
               />
               <WorkspaceAction
+                icon="▧"
                 title={copy.restaurantGallery}
                 detail={copy.open}
                 onPress={() => open('/provider/portfolio')}
               />
               <WorkspaceAction
+                icon="✉"
                 title={copy.businessEnquiries}
                 detail={copy.open}
                 onPress={() => open('/messages')}
@@ -411,17 +532,62 @@ export default function RestaurantDashboardScreen() {
 }
 
 const styles = {
-  cover: { width: '100%' as const, height: 150, borderRadius: 10, marginBottom: 12 },
-  logo: { width: 64, height: 64, borderRadius: 12, marginBottom: 10 },
-  gallery: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8, marginTop: 12 },
-  galleryImage: { width: 78, height: 78, borderRadius: 9 },
+  hero: { overflow: 'hidden' as const, padding: 14 },
+  cover: { borderRadius: 13, height: 150, width: '100%' as const },
+  coverPlaceholder: {
+    alignItems: 'center' as const,
+    backgroundColor: '#FFF4E1',
+    borderRadius: 13,
+    height: 120,
+    justifyContent: 'center' as const,
+  },
+  coverInitial: { color: '#B66D22', fontSize: 50, fontWeight: '900' as const, opacity: 0.6 },
+  identity: {
+    alignItems: 'center' as const,
+    flexDirection: 'row' as const,
+    gap: 13,
+    marginTop: 14,
+  },
+  identityCopy: { flex: 1 },
+  logo: { borderColor: '#FFFFFF', borderRadius: 15, borderWidth: 3, height: 70, width: 70 },
+  logoPlaceholder: {
+    alignItems: 'center' as const,
+    backgroundColor: '#FFF4E1',
+    borderRadius: 15,
+    height: 70,
+    justifyContent: 'center' as const,
+    width: 70,
+  },
+  logoInitial: { color: '#B66D22', fontSize: 28, fontWeight: '900' as const },
+  badges: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8, marginTop: 12 },
+  availabilityButton: { alignSelf: 'stretch' as const },
+  availabilityButtonPaused: { backgroundColor: '#536B69' },
+  incomingCard: { backgroundColor: '#FFFCF5', borderColor: '#F0DCA9' },
+  salesCard: {
+    backgroundColor: '#F3F8F4',
+    borderRadius: 13,
+    marginTop: 12,
+    padding: 14,
+  },
+  salesTitle: { color: '#536B69', fontSize: 11, fontWeight: '900' as const },
+  salesValue: {
+    color: '#17603C',
+    fontSize: 17,
+    fontWeight: '900' as const,
+    lineHeight: 25,
+    marginTop: 5,
+  },
+  hourRow: {
+    alignItems: 'center' as const,
+    borderBottomColor: '#EEF2F1',
+    borderBottomWidth: 1,
+    flexDirection: 'row' as const,
+    gap: 8,
+    minHeight: 42,
+  },
+  hourDay: { color: '#143A32', flex: 1, fontSize: 12, fontWeight: '800' as const },
+  hourTime: { color: '#536B69', fontSize: 12, fontWeight: '700' as const },
+  hourUnavailable: { color: '#9A332B', fontSize: 10, fontWeight: '800' as const },
+  gallery: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 },
+  galleryImage: { aspectRatio: 1, borderRadius: 12, width: '30%' as const },
 };
-
-function Metric({ label, value }: { label: string; value: number | string }) {
-  return (
-    <View style={workspaceStyles.metric}>
-      <Text style={workspaceStyles.metricValue}>{value}</Text>
-      <Text style={workspaceStyles.metricLabel}>{label}</Text>
-    </View>
-  );
-}
