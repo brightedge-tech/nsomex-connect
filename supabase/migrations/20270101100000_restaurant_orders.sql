@@ -34,8 +34,7 @@ DECLARE
     'provider_response',
     'new_message',
     'verification_update',
-    'review_reminder',
-    'service_request'
+    'review_reminder'
   ];
   v_supported_entities text[] := ARRAY[
     'service_request',
