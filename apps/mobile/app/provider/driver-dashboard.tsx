@@ -9,7 +9,11 @@ import {
 } from '../../lib/providerProfiles';
 import {
   ProviderWorkspaceShell,
+  WorkspaceEmptyState,
   WorkspaceAction,
+  WorkspaceMetric,
+  WorkspaceSectionHeading,
+  WorkspaceStatusBadge,
   workspaceStyles,
 } from '../../components/ProviderWorkspaceShell';
 import { getTranslations } from '../../lib/translations';
@@ -38,7 +42,7 @@ type DriverProfile = {
   portfolio_urls: string[];
 };
 type TransportRequestStatus =
-  'pending' | 'accepted' | 'in_progress' | 'completed' | 'rejected' | 'cancelled';
+  'pending' | 'accepted' | 'in_progress' | 'completed' | 'rejected' | 'cancelled' | 'unavailable';
 type DriverActivitySummary = {
   total_requests: number;
   pending_requests: number;
@@ -82,7 +86,7 @@ function normalizeTransportRequests(
   return rows.map((request) => ({
     ...request,
     customer_name: request.customer_name || fallbackCustomerName,
-    status: request.status ?? 'pending',
+    status: request.status ?? 'unavailable',
   }));
 }
 
@@ -112,7 +116,7 @@ async function loadTransportActivitySummary(
   if (!requestWorkflowEnabled) {
     return {
       total_requests: totalRequests,
-      pending_requests: totalRequests,
+      pending_requests: 0,
       accepted_requests: 0,
       in_progress_requests: 0,
       completed_requests: 0,
@@ -429,19 +433,11 @@ export default function DriverDashboardScreen() {
       (cargoValue !== null &&
         (!Number.isFinite(cargoValue) || cargoValue < 0 || cargoValue > 1_000_000))
     ) {
-      setError(
-        language === 'fr'
-          ? 'Saisissez une capacité passagers de 1 à 100 et une capacité de chargement valide.'
-          : 'Enter a passenger capacity from 1 to 100 and a valid cargo capacity.',
-      );
+      setError(copy.driverInvalidCapacity);
       return;
     }
     if (vehicleModel.length > 120 || vehicleColor.length > 80 || vehicleRegistration.length > 80) {
-      setError(
-        language === 'fr'
-          ? 'Vérifiez les longueurs du modèle, de la couleur et de l’immatriculation.'
-          : 'Check the model, colour and registration lengths.',
-      );
+      setError(copy.driverInvalidVehicleFields);
       return;
     }
     setSavingVehicle(true);
@@ -596,21 +592,13 @@ export default function DriverDashboardScreen() {
   const online = driver?.availability_status === 'available';
   const canAcceptRequests =
     driver?.verification_status === 'verified' && driver.availability_status === 'available';
-  const vehicleDetails = driver
-    ? [
-        driver.vehicle_type?.replace(/_/g, ' '),
-        driver.vehicle_description,
-        driver.passenger_capacity
-          ? `${driver.passenger_capacity} ${language === 'fr' ? 'places' : 'passengers'}`
-          : null,
-        driver.cargo_capacity_kg ? `${driver.cargo_capacity_kg} kg` : null,
-        driver.vehicle_model,
-        driver.vehicle_color,
-        driver.vehicle_registration
-          ? `${copy.vehicleRegistration}: ${driver.vehicle_registration}`
-          : null,
-      ].filter(Boolean)
-    : [];
+  const pendingRequests = driver?.request_workflow_enabled
+    ? driver.requests.filter((request) => request.status === 'pending')
+    : (driver?.requests ?? []);
+  const historicalRequests =
+    driver?.requests.filter(
+      (request) => request.status !== 'pending' && request.status !== 'unavailable',
+    ) ?? [];
   const requestStatusLabels: Record<TransportRequestStatus, string> = {
     pending: copy.driverTripPending,
     accepted: copy.driverTripAccepted,
@@ -618,6 +606,7 @@ export default function DriverDashboardScreen() {
     completed: copy.driverTripCompleted,
     rejected: copy.driverTripRejected,
     cancelled: copy.driverTripCancelled,
+    unavailable: copy.driverStatusUnavailable,
   };
   const verificationStatusLabels: Record<string, string> = {
     verified: copy.verified,
@@ -632,19 +621,184 @@ export default function DriverDashboardScreen() {
     whatsapp: copy.driverContactWhatsApp,
   };
   const activityMetrics = driver
-    ? [
-        { label: copy.driverTotalRequests, value: driver.activity_summary.total_requests },
-        { label: copy.driverPendingRequests, value: driver.activity_summary.pending_requests },
-        { label: copy.driverAcceptedRequests, value: driver.activity_summary.accepted_requests },
-        {
-          label: copy.driverInProgressRequests,
-          value: driver.activity_summary.in_progress_requests,
-        },
-        { label: copy.driverCompletedRequests, value: driver.activity_summary.completed_requests },
-        { label: copy.driverRejectedRequests, value: driver.activity_summary.rejected_requests },
-        { label: copy.driverCancelledRequests, value: driver.activity_summary.cancelled_requests },
-      ]
+    ? driver.request_workflow_enabled
+      ? [
+          { label: copy.driverTotalRequests, value: driver.activity_summary.total_requests },
+          { label: copy.driverPendingRequests, value: driver.activity_summary.pending_requests },
+          {
+            label: copy.driverAcceptedRequests,
+            value:
+              driver.activity_summary.accepted_requests +
+              driver.activity_summary.in_progress_requests,
+          },
+          {
+            label: copy.driverCompletedRequests,
+            value: driver.activity_summary.completed_requests,
+          },
+        ]
+      : [{ label: copy.driverTotalRequests, value: driver.activity_summary.total_requests }]
     : [];
+  const driverStatusTone =
+    driver?.verification_status === 'verified'
+      ? 'success'
+      : driver?.verification_status === 'rejected' || driver?.verification_status === 'suspended'
+        ? 'danger'
+        : 'warning';
+  const vehicleDetails: { label: string; value: string }[] = [];
+  if (driver) {
+    const details = [
+      {
+        label: copy.vehicleType,
+        value: driver.vehicle_type
+          ? (copy.vehicleTypes[driver.vehicle_type as keyof typeof copy.vehicleTypes] ??
+            driver.vehicle_type.replace(/_/g, ' '))
+          : null,
+      },
+      { label: copy.vehicleDescription, value: driver.vehicle_description },
+      {
+        label: copy.passengerCapacity,
+        value: driver.passenger_capacity == null ? null : String(driver.passenger_capacity),
+      },
+      {
+        label: copy.cargoCapacity,
+        value: driver.cargo_capacity_kg == null ? null : `${driver.cargo_capacity_kg} kg`,
+      },
+      { label: copy.vehicleModel, value: driver.vehicle_model },
+      { label: copy.vehicleColor, value: driver.vehicle_color },
+      {
+        label: copy.vehicleRegistration,
+        value: driver.vehicle_registration,
+      },
+    ];
+    for (const detail of details) {
+      if (detail.value) vehicleDetails.push({ label: detail.label, value: detail.value });
+    }
+  }
+
+  function renderRequest(request: TransportRequest) {
+    const actions: {
+      status: Exclude<TransportRequestStatus, 'pending'>;
+      label: string;
+    }[] =
+      request.status === 'pending'
+        ? [
+            { status: 'accepted', label: copy.driverAccept },
+            { status: 'rejected', label: copy.driverReject },
+          ]
+        : request.status === 'accepted'
+          ? [
+              { status: 'in_progress', label: copy.driverStart },
+              { status: 'cancelled', label: copy.driverCancel },
+            ]
+          : request.status === 'in_progress'
+            ? [
+                { status: 'completed', label: copy.driverComplete },
+                { status: 'cancelled', label: copy.driverCancel },
+              ]
+            : [];
+    const transportLabel =
+      copy.vehicleTypes[request.transport_kind as keyof typeof copy.vehicleTypes] ??
+      request.transport_kind.replace(/_/g, ' ');
+
+    return (
+      <View
+        key={request.id}
+        style={[
+          workspaceStyles.requestCard,
+          request.status === 'pending' && workspaceStyles.requestCardPending,
+        ]}
+      >
+        <View style={workspaceStyles.requestHeader}>
+          <View style={workspaceStyles.requestTitleBlock}>
+            <Text style={workspaceStyles.actionTitle}>{request.customer_name}</Text>
+            <Text style={workspaceStyles.caption}>
+              {transportLabel}
+              {request.passenger_count
+                ? ` · ${request.passenger_count} ${copy.driverPassengerCount}`
+                : ''}
+            </Text>
+          </View>
+          <WorkspaceStatusBadge
+            label={requestStatusLabels[request.status]}
+            tone={
+              request.status === 'completed' || request.status === 'accepted'
+                ? 'success'
+                : request.status === 'pending' || request.status === 'in_progress'
+                  ? 'warning'
+                  : request.status === 'rejected' || request.status === 'cancelled'
+                    ? 'danger'
+                    : 'neutral'
+            }
+          />
+        </View>
+        <View style={workspaceStyles.requestDetail}>
+          <Text style={workspaceStyles.requestLabel}>{copy.driverRequestPickup}</Text>
+          <Text style={workspaceStyles.requestValue}>{request.pickup_location}</Text>
+        </View>
+        <View style={workspaceStyles.requestDetail}>
+          <Text style={workspaceStyles.requestLabel}>{copy.driverRequestDestination}</Text>
+          <Text style={workspaceStyles.requestValue}>{request.destination_location}</Text>
+        </View>
+        <Text style={workspaceStyles.caption}>
+          {copy.driverRequestDate}:{' '}
+          {new Date(request.created_at).toLocaleString(language === 'fr' ? 'fr-FR' : 'en')}
+        </Text>
+        <Text style={workspaceStyles.caption}>
+          {copy.driverContactPreference}: {contactPreferenceLabels[request.contact_preference]}
+        </Text>
+        {request.contact_phone ? (
+          <Text style={workspaceStyles.caption}>
+            {copy.driverCustomerPhone}: {request.contact_phone}
+          </Text>
+        ) : null}
+        {request.cargo_description ? (
+          <Text style={workspaceStyles.caption}>
+            {copy.driverCargoDetails}: {request.cargo_description}
+          </Text>
+        ) : null}
+        {request.instructions ? (
+          <Text style={workspaceStyles.body}>{request.instructions}</Text>
+        ) : null}
+        {request.status === 'pending' && driver?.request_workflow_enabled && !canAcceptRequests ? (
+          <View style={workspaceStyles.warningCard}>
+            <Text style={workspaceStyles.warningText}>{copy.driverVerifiedOnlineRequired}</Text>
+          </View>
+        ) : null}
+        <View style={workspaceStyles.requestActions}>
+          <Pressable
+            style={workspaceStyles.secondaryButton}
+            onPress={() => openConversation(request.conversation_id)}
+            accessibilityRole="button"
+          >
+            <Text style={workspaceStyles.secondaryButtonText}>{copy.driverContactCustomer}</Text>
+          </Pressable>
+          {driver?.request_workflow_enabled
+            ? actions.map((action) => (
+                <Pressable
+                  key={action.status}
+                  style={[
+                    workspaceStyles.secondaryButton,
+                    action.status === 'accepted' &&
+                      !canAcceptRequests &&
+                      workspaceStyles.disabledButton,
+                  ]}
+                  onPress={() => void updateRequestStatus(request.id, action.status)}
+                  disabled={
+                    updatingRequestId !== null ||
+                    (action.status === 'accepted' && !canAcceptRequests)
+                  }
+                  accessibilityRole="button"
+                >
+                  <Text style={workspaceStyles.secondaryButtonText}>
+                    {updatingRequestId === request.id ? copy.loading : action.label}
+                  </Text>
+                </Pressable>
+              ))
+            : null}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <ProviderWorkspaceShell
@@ -656,34 +810,68 @@ export default function DriverDashboardScreen() {
       error={error}
       onRetry={() => void loadDashboard()}
     >
-      {driver ? (
+      {driver && !loading && !error ? (
         <>
-          <View style={workspaceStyles.card}>
-            <View style={styles.profileHeader}>
+          <View style={workspaceStyles.heroCard}>
+            <View style={workspaceStyles.identityRow}>
               <ProfileAvatar
                 uri={driver.profile_photo_url}
                 name={driver.professional_name}
-                size={68}
+                size={72}
               />
-              <View style={styles.profileText}>
-                <Text style={workspaceStyles.cardTitle}>{driver.professional_name}</Text>
-                <Text style={workspaceStyles.statusText}>
-                  {copy.driverVerification}:{' '}
-                  {verificationStatusLabels[driver.verification_status] ??
-                    driver.verification_status}
-                </Text>
-                <Text style={workspaceStyles.body}>
-                  {copy.driverDocumentsCount}: {driver.document_count}
-                </Text>
+              <View style={workspaceStyles.identityCopy}>
+                <Text style={workspaceStyles.eyebrow}>{copy.driverTitle}</Text>
+                <Text style={workspaceStyles.heroTitle}>{driver.professional_name}</Text>
+                <View style={workspaceStyles.badges}>
+                  <WorkspaceStatusBadge
+                    label={
+                      verificationStatusLabels[driver.verification_status] ??
+                      driver.verification_status
+                    }
+                    tone={driverStatusTone}
+                  />
+                  <WorkspaceStatusBadge
+                    label={
+                      driver.availability_status === 'available'
+                        ? copy.driverAvailable
+                        : driver.availability_status === 'busy'
+                          ? copy.driverBusy
+                          : copy.driverUnavailable
+                    }
+                    tone={online ? 'success' : 'neutral'}
+                  />
+                </View>
               </View>
             </View>
-            <Text style={workspaceStyles.statusText}>
-              {driver.availability_status === 'available'
-                ? copy.driverAvailable
-                : driver.availability_status === 'busy'
-                  ? copy.driverBusy
-                  : copy.driverUnavailable}
-            </Text>
+            <View style={workspaceStyles.metrics}>
+              {driver.request_workflow_enabled ? (
+                <>
+                  <WorkspaceMetric
+                    label={copy.driverPendingRequests}
+                    value={driver.activity_summary.pending_requests}
+                    tone={driver.activity_summary.pending_requests ? 'warning' : 'default'}
+                  />
+                  <WorkspaceMetric
+                    label={copy.driverAcceptedRequests}
+                    value={
+                      driver.activity_summary.accepted_requests +
+                      driver.activity_summary.in_progress_requests
+                    }
+                    tone="primary"
+                  />
+                  <WorkspaceMetric
+                    label={copy.driverCompletedRequests}
+                    value={driver.activity_summary.completed_requests}
+                  />
+                </>
+              ) : (
+                <WorkspaceMetric
+                  label={copy.driverTotalRequests}
+                  value={driver.activity_summary.total_requests}
+                />
+              )}
+              <WorkspaceMetric label={copy.driverDocumentsCount} value={driver.document_count} />
+            </View>
             <Pressable
               style={workspaceStyles.primaryButton}
               onPress={() => void toggleAvailability()}
@@ -692,9 +880,7 @@ export default function DriverDashboardScreen() {
             >
               <Text style={workspaceStyles.primaryButtonText}>
                 {savingAvailability
-                  ? language === 'fr'
-                    ? 'Mise à jour…'
-                    : 'Updating…'
+                  ? copy.driverUpdating
                   : online
                     ? copy.driverGoOffline
                     : copy.driverGoOnline}
@@ -703,8 +889,26 @@ export default function DriverDashboardScreen() {
             {notice ? <Text style={workspaceStyles.body}>{notice}</Text> : null}
           </View>
 
+          <View style={workspaceStyles.section}>
+            <WorkspaceSectionHeading
+              title={copy.driverIncomingRequests}
+              subtitle={copy.driverActivitySummary}
+            />
+            {pendingRequests.length ? (
+              pendingRequests.map(renderRequest)
+            ) : (
+              <WorkspaceEmptyState
+                message={
+                  driver.request_workflow_enabled
+                    ? copy.driverNoPendingRequests
+                    : copy.driverNoRequests
+                }
+              />
+            )}
+          </View>
+
           <View style={workspaceStyles.card}>
-            <Text style={workspaceStyles.cardTitle}>{copy.driverVehicle}</Text>
+            <WorkspaceSectionHeading title={copy.driverVehicle} />
             {editingVehicle ? (
               <>
                 <Text style={styles.fieldLabel}>{copy.vehicleType}</Text>
@@ -785,22 +989,19 @@ export default function DriverDashboardScreen() {
                   accessibilityRole="button"
                 >
                   <Text style={workspaceStyles.primaryButtonText}>
-                    {savingVehicle
-                      ? language === 'fr'
-                        ? 'Enregistrement…'
-                        : 'Saving…'
-                      : copy.saveVehicle}
+                    {savingVehicle ? copy.driverSaving : copy.saveVehicle}
                   </Text>
                 </Pressable>
               </>
             ) : vehicleDetails.length ? (
               vehicleDetails.map((detail) => (
-                <Text key={detail} style={workspaceStyles.body}>
-                  {detail}
-                </Text>
+                <View key={detail.label} style={workspaceStyles.metaRow}>
+                  <Text style={workspaceStyles.metaLabel}>{detail.label}</Text>
+                  <Text style={workspaceStyles.metaValue}>{detail.value}</Text>
+                </View>
               ))
             ) : (
-              <Text style={workspaceStyles.body}>{copy.vehicleNotConfigured}</Text>
+              <WorkspaceEmptyState message={copy.vehicleNotConfigured} />
             )}
             {!editingVehicle ? (
               <Pressable
@@ -817,138 +1018,31 @@ export default function DriverDashboardScreen() {
                   <Image key={uri} source={{ uri }} style={styles.galleryImage} />
                 ))}
               </View>
-            ) : null}
+            ) : (
+              <WorkspaceEmptyState message={copy.driverNoVehiclePhotos} />
+            )}
           </View>
 
-          <View style={workspaceStyles.card}>
-            <Text style={workspaceStyles.cardTitle}>{copy.driverRequestDetails}</Text>
-            <Text style={workspaceStyles.statusText}>{copy.driverActivitySummary}</Text>
+          <View style={workspaceStyles.section}>
+            <WorkspaceSectionHeading title={copy.driverRequestDetails} />
             <View style={workspaceStyles.metrics}>
               {activityMetrics.map((metric) => (
-                <View key={metric.label} style={workspaceStyles.metric}>
-                  <Text style={workspaceStyles.metricValue}>{metric.value}</Text>
-                  <Text style={workspaceStyles.metricLabel}>{metric.label}</Text>
-                </View>
+                <WorkspaceMetric key={metric.label} label={metric.label} value={metric.value} />
               ))}
             </View>
-            <Text style={workspaceStyles.body}>{copy.driverEarningsUnavailable}</Text>
-            {driver.requests.length ? (
-              driver.requests.map((request) => {
-                const actions: {
-                  status: Exclude<TransportRequestStatus, 'pending'>;
-                  label: string;
-                }[] =
-                  request.status === 'pending'
-                    ? [
-                        { status: 'accepted', label: copy.driverAccept },
-                        { status: 'rejected', label: copy.driverReject },
-                      ]
-                    : request.status === 'accepted'
-                      ? [
-                          { status: 'in_progress', label: copy.driverStart },
-                          { status: 'cancelled', label: copy.driverCancel },
-                        ]
-                      : request.status === 'in_progress'
-                        ? [
-                            { status: 'completed', label: copy.driverComplete },
-                            { status: 'cancelled', label: copy.driverCancel },
-                          ]
-                        : [];
-                return (
-                  <View key={request.id} style={styles.requestCard}>
-                    <Text style={workspaceStyles.cardTitle}>{request.customer_name}</Text>
-                    <Text style={workspaceStyles.statusText}>
-                      {copy.driverTripStatus}: {requestStatusLabels[request.status]}
-                    </Text>
-                    <Text style={workspaceStyles.body}>
-                      {request.transport_kind.replace(/_/g, ' ')}
-                      {request.passenger_count
-                        ? ` · ${request.passenger_count} ${
-                            language === 'fr' ? 'passagers' : 'passengers'
-                          }`
-                        : ''}
-                    </Text>
-                    <Text style={workspaceStyles.body}>
-                      {language === 'fr' ? 'Départ' : 'Pickup'}: {request.pickup_location}
-                    </Text>
-                    <Text style={workspaceStyles.body}>
-                      {language === 'fr' ? 'Destination' : 'Destination'}:{' '}
-                      {request.destination_location}
-                    </Text>
-                    <Text style={workspaceStyles.body}>
-                      {copy.driverContactPreference}:{' '}
-                      {contactPreferenceLabels[request.contact_preference]}
-                    </Text>
-                    {request.cargo_description ? (
-                      <Text style={workspaceStyles.body}>{request.cargo_description}</Text>
-                    ) : null}
-                    {request.contact_phone ? (
-                      <Text style={workspaceStyles.body}>
-                        {language === 'fr' ? 'Téléphone client' : 'Customer phone'}:{' '}
-                        {request.contact_phone}
-                      </Text>
-                    ) : null}
-                    {request.instructions ? (
-                      <Text style={workspaceStyles.body}>{request.instructions}</Text>
-                    ) : null}
-                    {request.status === 'pending' &&
-                    driver.request_workflow_enabled &&
-                    !canAcceptRequests ? (
-                      <Text style={workspaceStyles.body}>{copy.driverVerifiedOnlineRequired}</Text>
-                    ) : null}
-                    <Text style={styles.requestDate}>
-                      {new Date(request.created_at).toLocaleString(
-                        language === 'fr' ? 'fr-FR' : 'en-US',
-                      )}
-                    </Text>
-                    <View style={styles.requestActions}>
-                      <Pressable
-                        style={styles.secondaryButton}
-                        onPress={() => openConversation(request.conversation_id)}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.secondaryButtonText}>{copy.driverContactCustomer}</Text>
-                      </Pressable>
-                      {driver.request_workflow_enabled
-                        ? actions.map((action) => (
-                            <Pressable
-                              key={action.status}
-                              style={[
-                                styles.secondaryButton,
-                                action.status === 'accepted' &&
-                                  !canAcceptRequests &&
-                                  styles.disabled,
-                              ]}
-                              onPress={() => void updateRequestStatus(request.id, action.status)}
-                              disabled={
-                                updatingRequestId !== null ||
-                                (action.status === 'accepted' && !canAcceptRequests)
-                              }
-                              accessibilityRole="button"
-                            >
-                              <Text style={styles.secondaryButtonText}>
-                                {updatingRequestId === request.id
-                                  ? copy.driverUpdating
-                                  : action.label}
-                              </Text>
-                            </Pressable>
-                          ))
-                        : null}
-                    </View>
-                  </View>
-                );
-              })
+            {historicalRequests.length ? (
+              historicalRequests.map(renderRequest)
             ) : (
-              <Text style={workspaceStyles.body}>{copy.driverNoRequests}</Text>
+              <WorkspaceEmptyState message={copy.driverNoRequests} />
             )}
             {driver.requests.length < driver.inquiry_count ? (
               <Pressable
-                style={styles.secondaryButton}
+                style={workspaceStyles.secondaryButton}
                 onPress={() => void loadMoreRequests()}
                 disabled={loadingMoreRequests}
                 accessibilityRole="button"
               >
-                <Text style={styles.secondaryButtonText}>
+                <Text style={workspaceStyles.secondaryButtonText}>
                   {loadingMoreRequests ? copy.loading : copy.driverLoadMoreRequests}
                 </Text>
               </Pressable>
@@ -961,6 +1055,10 @@ export default function DriverDashboardScreen() {
               </View>
             ) : null}
             <Text style={workspaceStyles.body}>{copy.driverTripLocationNote}</Text>
+          </View>
+
+          <View style={workspaceStyles.section}>
+            <WorkspaceSectionHeading title={copy.driverManagement} />
             <View style={workspaceStyles.actions}>
               {driver.application_id ? (
                 <WorkspaceAction
@@ -981,16 +1079,16 @@ export default function DriverDashboardScreen() {
               />
               <WorkspaceAction
                 title={copy.driverProfilePhoto}
-                detail={copy.open}
+                detail={copy.driverProfilePhotoDetail}
                 onPress={() => open('/provider/profile')}
               />
               <WorkspaceAction
-                title={language === 'fr' ? 'Messages' : 'Messages'}
-                detail={copy.open}
+                title={getTranslations(language).messaging.openInbox}
+                detail={getTranslations(language).messaging.openInbox}
                 onPress={() => open('/messages')}
               />
               <WorkspaceAction
-                title={language === 'fr' ? 'Vitrine transport' : 'Transport storefront'}
+                title={getTranslations(language).providerMarketplace.dashboardStorefront}
                 detail={copy.open}
                 onPress={() => open('/provider/storefront')}
               />
@@ -1003,33 +1101,8 @@ export default function DriverDashboardScreen() {
 }
 
 const styles = {
-  profileHeader: { alignItems: 'center' as const, flexDirection: 'row' as const, gap: 12 },
-  profileText: { flex: 1 },
   gallery: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8, marginTop: 12 },
   galleryImage: { width: 78, height: 78, borderRadius: 9 },
-  requestCard: {
-    borderColor: '#E3EAEC',
-    borderRadius: 12,
-    borderWidth: 1,
-    marginTop: 10,
-    padding: 12,
-  },
-  requestDate: { color: '#75858B', fontSize: 11, marginTop: 8 },
-  requestActions: {
-    flexDirection: 'row' as const,
-    flexWrap: 'wrap' as const,
-    gap: 8,
-    marginTop: 10,
-  },
-  secondaryButton: {
-    borderColor: '#119B89',
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  disabled: { opacity: 0.45 },
-  secondaryButtonText: { color: '#117565', fontSize: 12, fontWeight: '800' as const },
   fieldLabel: {
     color: '#17354A',
     fontSize: 12,
@@ -1038,16 +1111,25 @@ const styles = {
     marginBottom: 5,
   },
   vehicleTypes: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 7 },
-  vehicleType: { borderColor: '#DDE6E8', borderRadius: 16, borderWidth: 1, padding: 8 },
-  vehicleTypeActive: { backgroundColor: '#E6F5F2', borderColor: '#119B89' },
+  vehicleType: {
+    alignItems: 'center' as const,
+    borderColor: '#DDE6E8',
+    borderRadius: 16,
+    borderWidth: 1,
+    justifyContent: 'center' as const,
+    minHeight: 42,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  vehicleTypeActive: { backgroundColor: '#E8F4EC', borderColor: '#16804A' },
   vehicleTypeText: { color: '#526873', fontSize: 11, fontWeight: '700' as const },
-  vehicleTypeTextActive: { color: '#119B89' },
+  vehicleTypeTextActive: { color: '#16804A' },
   input: {
     borderColor: '#DDE6E8',
-    borderRadius: 9,
+    borderRadius: 12,
     borderWidth: 1,
-    color: '#17354A',
-    minHeight: 42,
+    color: '#143A32',
+    minHeight: 46,
     paddingHorizontal: 11,
     paddingVertical: 8,
   },
